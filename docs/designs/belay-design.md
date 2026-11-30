@@ -335,6 +335,7 @@ After each switch, run `skill --check` and compare each running server's version
 | Comment text from standard input loses one trailing newline | cairn |
 | Refusals by `get --out` move from exit 1 to 4 | cairn |
 | `submit -` and `edit -` refuse to read from a terminal | cairn |
+| An empty `--db`, `submit` path or `edit` path is rejected when parsed. Today an empty `--db` selects the default database. Callers that can pass one are updated | cairn |
 | An empty `CAIRN_PROJECT` counts as unset, so a project is detected. `CAIRN_PROJECT=none` disables detection | cairn |
 | A database with an existing foreign key violation fails to upgrade and is left unchanged | scree, cairn |
 

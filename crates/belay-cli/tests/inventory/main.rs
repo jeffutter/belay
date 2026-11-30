@@ -75,7 +75,7 @@ enum Expect {
 }
 
 /// The differences from the pinned tools that the phase 1 plan allows.
-const DIFFERENCES: [&str; 8] = [
+const DIFFERENCES: [&str; 9] = [
     "file-flag",
     "hyphen",
     "project-none",
@@ -83,6 +83,7 @@ const DIFFERENCES: [&str; 8] = [
     "role-default",
     "terminal",
     "empty-stdin",
+    "empty-path",
     "wording",
 ];
 

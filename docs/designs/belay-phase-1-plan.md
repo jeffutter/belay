@@ -38,6 +38,7 @@ The design's "Alternatives Considered" applies. The risks specific to this phase
 | 8 | May exactly one of `reads`, `writes` and `local` be required? The design lists writing and local as separate fields | Yes. Decided 2026-11-30 | Independent flags | Step 1 |
 | 9 | Does a database with an existing foreign key violation fail to upgrade? | Yes, unchanged on disk. Add this to the Migration table in the design and run `PRAGMA foreign_key_check` on both machines in the design's Phase 2. Decided 2026-11-30 | Upgrade and keep the violation | Step 2 |
 | 10 | May steps 2 and 3 be detailed after the drop test? | Yes. This plan is ready for step 1 only. Write and review a step 2 and 3 plan after the gate passes. Decided 2026-11-30 | Define everything now | Step 1 |
+| 11 | cairn 0.3.0 accepts an empty `--db`, `submit PATH` and `edit PATH` at parse and belay rejects them. Is that allowed? | Yes. The rejection is sane behavior, and callers of cairn are updated. Criterion 4 gains `empty-path`, and the change is added to the Migration table in the design. Decided 2026-11-30 | belay accepts empty values, wholly or for `ByteSource` only. Drop the library | Step 1 |
 
 ## Facts checked for this plan
 
@@ -245,6 +246,7 @@ The script also builds the `inventory` example, walks `--help` of each binary an
 | `role-default` | cairn's `--role` loses its `agent` default |
 | `terminal` | Terminal input is refused |
 | `empty-stdin` | Empty standard input is `usage` |
+| `empty-path` | An empty `--db`, `submit PATH` or `edit PATH` is rejected by `clap` in cairn |
 | `wording` | Error wording |
 
 5. Each definition works without a workaround: tool-written parsing, an extra argument group that makes up for a belay type, or a record field or attribute added for one command.
