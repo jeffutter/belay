@@ -334,6 +334,9 @@ After each switch, run `skill --check` and compare each running server's version
 | Long text fields gain a size limit | scree |
 | Comment text from standard input loses one trailing newline | cairn |
 | Refusals by `get --out` move from exit 1 to 4 | cairn |
+| `submit -` and `edit -` refuse to read from a terminal | cairn |
+| An empty `CAIRN_PROJECT` counts as unset, so a project is detected. `CAIRN_PROJECT=none` disables detection | cairn |
+| A database with an existing foreign key violation fails to upgrade and is left unchanged | scree, cairn |
 
 Files that depend on these include `~/.config/home-manager/modules/home/languages/ai/skills/maintainer-review/references/cairn.md` (retries without the revision check on exit 6), the scree ticket skills and loop workflows, the `ralph-scree` and `talus` extensions, both Herdr mods, cairn's `skill/workflow.md` and HTTP API clients, and both tools' skill prose and tests.
 
