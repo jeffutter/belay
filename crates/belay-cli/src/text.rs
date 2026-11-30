@@ -219,7 +219,11 @@ fn file_arg<N: TextName>() -> Arg {
     Arg::new(file_id::<N>())
         .long(format!("{}-file", N::NAME))
         .value_name("PATH")
-        .help(format!("{} from a file, or `-` for stdin", N::HELP))
+        // Built from the name: a tool's `HELP` may describe stdin itself.
+        .help(format!(
+            "Read the {} from a file, or `-` for stdin",
+            N::NAME
+        ))
         .value_parser(value_parser!(PathBuf))
         .allow_hyphen_values(true)
 }

@@ -767,7 +767,7 @@ fn help_comes_from_the_name() {
     assert_eq!(help("description_inline"), "Description text");
     assert_eq!(
         help("description_file"),
-        "Description text from a file, or `-` for stdin"
+        "Read the description from a file, or `-` for stdin"
     );
 }
 

@@ -170,6 +170,42 @@ fn each_tree_passes_clap_debug_assert() {
     }
 }
 
+#[test]
+fn file_flag_help_does_not_repeat_the_inline_help() {
+    fn check(command: &clap::Command, pairs: &mut usize) {
+        let help = |id: &str| {
+            command
+                .get_arguments()
+                .find(|arg| arg.get_id() == id)
+                .map(|arg| {
+                    arg.get_help()
+                        .expect("a text argument has help")
+                        .to_string()
+                })
+        };
+        for arg in command.get_arguments() {
+            let id = arg.get_id().as_str();
+            let Some(name) = id.strip_suffix("_file") else {
+                continue;
+            };
+            let Some(inline) = help(&format!("{name}_inline")) else {
+                continue;
+            };
+            let file = help(id).expect("the argument is on this command");
+            let context = format!("{} {id}: {file}", command.get_name());
+            assert!(!file.contains(&inline), "{context}");
+            assert_eq!(file.matches("stdin").count(), 1, "{context}");
+            *pairs += 1;
+        }
+        for child in command.get_subcommands() {
+            check(child, pairs);
+        }
+    }
+    let mut pairs = 0;
+    check(&scree::command(), &mut pairs);
+    assert!(pairs > 0, "no text argument has a file flag");
+}
+
 /// The paths of the commands below `command` that can run.
 fn runnable(command: &clap::Command, parent: &[String], paths: &mut BTreeSet<Vec<String>>) {
     for child in command.get_subcommands() {
