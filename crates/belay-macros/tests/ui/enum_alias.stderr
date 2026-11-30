@@ -1,0 +1,23 @@
+error: command aliases are not supported by `Specs`; remove the alias
+ --> tests/ui/enum_alias.rs:6:11
+  |
+6 | #[command(alias = "crit", visible_alias = "c")]
+  |           ^^^^^
+
+error: command aliases are not supported by `Specs`; remove the alias
+ --> tests/ui/enum_alias.rs:6:27
+  |
+6 | #[command(alias = "crit", visible_alias = "c")]
+  |                           ^^^^^^^^^^^^^
+
+error: command aliases are not supported by `Specs`; remove the alias
+  --> tests/ui/enum_alias.rs:13:11
+   |
+13 | #[command(aliases = ["note"])]
+   |           ^^^^^^^
+
+error: command aliases are not supported by `Specs`; remove the alias
+  --> tests/ui/enum_alias.rs:14:11
+   |
+14 | #[command(alias("remark"))]
+   |           ^^^^^

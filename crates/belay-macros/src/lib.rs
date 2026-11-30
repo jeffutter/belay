@@ -23,8 +23,9 @@ use syn::{DeriveInput, parse_macro_input};
 ///
 /// Records come in declaration order, a parent before its children. Names are
 /// the variant name in kebab case, or `#[command(name = "...")]`. `rename_all`,
-/// flattened or external subcommands, skipped variants, aliases, `id` and the
-/// legacy `#[clap]` and `#[structopt]` spellings are build errors.
+/// flattened or external subcommands, skipped variants, aliases (on the enum or
+/// on a variant), `id` and the legacy `#[clap]` and `#[structopt]` spellings are
+/// build errors.
 ///
 /// Known limit: the macro sees only the enum. A subcommand declared inside the
 /// `Args` struct of a newtype variant is invisible to it, as is a builder

@@ -136,8 +136,15 @@ fn check_enum_attrs(attrs: &[Attribute], errors: &mut Errors) {
             errors.at(attr, LEGACY);
         } else if attr.path().is_ident("command") {
             for meta in metas(attr, errors) {
-                if meta.path().is_ident("rename_all") {
-                    errors.at(&meta, RENAME_ALL);
+                let Some(key) = meta.path().get_ident().map(Ident::to_string) else {
+                    continue;
+                };
+                // `clap` applies these to the parent command, so an alias here
+                // renames the group that holds this enum.
+                match key.as_str() {
+                    "rename_all" => errors.at(&meta, RENAME_ALL),
+                    key if is_alias(key) => errors.at(&meta, ALIAS),
+                    _ => {}
                 }
             }
         }
@@ -146,6 +153,7 @@ fn check_enum_attrs(attrs: &[Attribute], errors: &mut Errors) {
 
 const RENAME_ALL: &str = "`rename_all` is not supported by `Specs`; remove it and name single \
                           commands with `#[command(name = \"...\")]`";
+const ALIAS: &str = "command aliases are not supported by `Specs`; remove the alias";
 const LEGACY: &str = "`#[clap(...)]` and `#[structopt(...)]` are not supported here by `Specs`; \
                       write `#[command(...)]`";
 
@@ -215,10 +223,7 @@ fn read_variant_attrs(variant: &Variant, errors: &mut Errors) -> VariantAttrs {
                     &meta,
                     "`skip` is not supported by `Specs`; remove the variant",
                 ),
-                key if key.contains("alias") => errors.at(
-                    &meta,
-                    "command aliases are not supported by `Specs`; remove the alias",
-                ),
+                key if is_alias(key) => errors.at(&meta, ALIAS),
                 _ => {}
             }
         }
@@ -306,6 +311,11 @@ fn read_field_attrs(field: &Field, errors: &mut Errors) -> Option<bool> {
         }
     }
     supported.then_some(subcommand)
+}
+
+/// Whether a `#[command]` key declares any of `clap`'s kinds of alias.
+fn is_alias(key: &str) -> bool {
+    key.contains("alias")
 }
 
 fn is_subcommand(meta: &Meta) -> bool {
