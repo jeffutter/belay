@@ -259,6 +259,11 @@ trait Shape: Sized {
     /// Whether the group accepts more than one value.
     const MULTIPLE: bool = false;
 
+    /// Whether a required group's one argument is marked required itself, so
+    /// that help shows it as `<NAME>`. A type with a file flag cannot, because
+    /// the file flag can stand in for the argument.
+    const SOLE_ARG: bool = false;
+
     fn args() -> Vec<Arg>;
 
     /// The value when no argument was given, `None` if one is required.
@@ -275,10 +280,14 @@ fn augment<N: TextName, S: Shape>(command: Command, update: bool) -> Command {
         "text name `{}` is the id of a shared flag",
         N::NAME
     );
-    let args = S::args();
+    let required = !update && S::absent().is_none();
+    let mut args = S::args();
+    if S::SOLE_ARG {
+        args = args.into_iter().map(|arg| arg.required(required)).collect();
+    }
     let group = ArgGroup::new(N::NAME)
         .args(args.iter().map(|arg| arg.get_id().clone()))
-        .required(!update && S::absent().is_none())
+        .required(required)
         .multiple(S::MULTIPLE);
     command.args(args).group(group)
 }
@@ -493,6 +502,8 @@ impl<N: TextName> TitlePositional<N> {
 }
 
 impl<N: TextName> Shape for TitlePositional<N> {
+    const SOLE_ARG: bool = true;
+
     fn args() -> Vec<Arg> {
         vec![positional_arg::<N>()]
     }

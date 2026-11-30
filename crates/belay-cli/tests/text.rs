@@ -719,16 +719,27 @@ fn ids_flags_value_names_and_groups_are_as_declared() {
             .clone();
         assert_eq!(group.is_required_set(), required, "{name}");
         assert_eq!(group.is_multiple(), multiple, "{name}");
-        // Only the group is required, never a member.
+        // A file flag can stand in for a positional, so only the group is
+        // required. A positional title has no other member, so it is too.
         for (id, ..) in members {
             let arg = command
                 .get_arguments()
                 .find(|a| a.get_id() == id.as_str())
                 .unwrap();
-            assert!(!arg.is_required_set(), "{name} {id}");
+            assert_eq!(arg.is_required_set(), name == "add", "{name} {id}");
             assert!(arg.is_allow_hyphen_values_set(), "{name} {id}");
         }
     }
+}
+
+#[test]
+fn a_title_positional_is_not_required_in_an_update() {
+    let update = TitlePositional::<Title>::augment_args_for_update(Command::new("tool"));
+    let title = update
+        .get_arguments()
+        .find(|a| a.get_id() == "title_inline")
+        .unwrap();
+    assert!(!title.is_required_set());
 }
 
 #[test]
