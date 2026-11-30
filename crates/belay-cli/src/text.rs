@@ -21,11 +21,10 @@ use clap::{
 };
 use thiserror::Error;
 
+use crate::global::SHARED_FLAGS;
+
 /// One mebibyte, for [`TextName::LIMIT`].
 pub const MIB: u64 = 1024 * 1024;
-
-/// The ids of the flags every tool shares, which no text name may take.
-const SHARED_FLAGS: [&str; 6] = ["db", "json", "text", "role", "author", "session"];
 
 /// The value that stands for standard input.
 const STDIN: &str = "-";
