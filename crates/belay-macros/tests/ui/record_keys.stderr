@@ -1,0 +1,47 @@
+error: keep exactly one of `reads`, `writes` or `local`
+ --> tests/ui/record_keys.rs:5:20
+  |
+5 |     #[belay(reads, writes)]
+  |                    ^^^^^^
+
+error: keep exactly one of `reads`, `writes` or `local`
+ --> tests/ui/record_keys.rs:7:20
+  |
+7 |     #[belay(reads, local, writes)]
+  |                    ^^^^^
+
+error: keep only one of `human_only` and `agent_only`
+ --> tests/ui/record_keys.rs:9:32
+  |
+9 |     #[belay(reads, human_only, agent_only)]
+  |                                ^^^^^^^^^^
+
+error: unknown `belay` key; the keys are reads, writes, local, mcp, needs_dir, human_only, agent_only, hidden_from_skill
+  --> tests/ui/record_keys.rs:11:13
+   |
+11 |     #[belay(read)]
+   |             ^^^^
+
+error: `reads` is repeated; keep one
+  --> tests/ui/record_keys.rs:13:20
+   |
+13 |     #[belay(reads, reads)]
+   |                    ^^^^^
+
+error: `mcp` takes no value; write `mcp` alone
+  --> tests/ui/record_keys.rs:15:20
+   |
+15 |     #[belay(reads, mcp = true)]
+   |                    ^^^
+
+error: `mcp` takes no value; write `mcp` alone
+  --> tests/ui/record_keys.rs:17:20
+   |
+17 |     #[belay(reads, mcp(true))]
+   |                    ^^^
+
+error: second `#[belay]` on this variant; put all keys in one
+  --> tests/ui/record_keys.rs:20:5
+   |
+20 |     #[belay(mcp)]
+   |     ^

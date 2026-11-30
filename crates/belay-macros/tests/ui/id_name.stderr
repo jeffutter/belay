@@ -1,0 +1,5 @@
+error: `id` is not supported by `Specs`; write `name = "..."`
+ --> tests/ui/id_name.rs:6:15
+  |
+6 |     #[command(id = "display")]
+  |               ^^

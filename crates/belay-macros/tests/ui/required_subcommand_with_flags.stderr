@@ -1,0 +1,5 @@
+error: a required subcommand next to other fields is not supported by `Specs`; make it an `Option` or move the other fields
+ --> tests/ui/required_subcommand_with_flags.rs:7:9
+  |
+7 |         #[command(subcommand)]
+  |         ^

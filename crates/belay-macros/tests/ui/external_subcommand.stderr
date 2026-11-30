@@ -1,0 +1,11 @@
+error: `external_subcommand` is not supported by `Specs`; remove the variant
+ --> tests/ui/external_subcommand.rs:5:15
+  |
+5 |     #[command(external_subcommand)]
+  |               ^^^^^^^^^^^^^^^^^^^
+
+error: `skip` is not supported by `Specs`; remove the variant
+ --> tests/ui/external_subcommand.rs:7:15
+  |
+7 |     #[command(skip)]
+  |               ^^^^

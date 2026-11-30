@@ -1,0 +1,23 @@
+error: command aliases are not supported by `Specs`; remove the alias
+ --> tests/ui/visible_alias.rs:6:15
+  |
+6 |     #[command(visible_alias = "s")]
+  |               ^^^^^^^^^^^^^
+
+error: command aliases are not supported by `Specs`; remove the alias
+ --> tests/ui/visible_alias.rs:9:15
+  |
+9 |     #[command(visible_aliases = ["l", "ls"])]
+  |               ^^^^^^^^^^^^^^^
+
+error: command aliases are not supported by `Specs`; remove the alias
+  --> tests/ui/visible_alias.rs:12:33
+   |
+12 |     #[command(short_flag = 'R', visible_short_flag_alias = 'r')]
+   |                                 ^^^^^^^^^^^^^^^^^^^^^^^^
+
+error: command aliases are not supported by `Specs`; remove the alias
+  --> tests/ui/visible_alias.rs:15:35
+   |
+15 |     #[command(long_flag = "sync", visible_long_flag_alias = "synchronize")]
+   |                                   ^^^^^^^^^^^^^^^^^^^^^^^

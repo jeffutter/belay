@@ -1,0 +1,5 @@
+error: flattened subcommands are not supported by `Specs`; declare the commands in this enum or as a subcommand group
+ --> tests/ui/flatten_subcommand.rs:5:15
+  |
+5 |     #[command(flatten)]
+  |               ^^^^^^^

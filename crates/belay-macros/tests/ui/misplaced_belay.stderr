@@ -1,0 +1,11 @@
+error: `#[belay]` goes on a variant, not on the enum
+ --> tests/ui/misplaced_belay.rs:4:1
+  |
+4 | #[belay(reads)]
+  | ^
+
+error: `#[belay]` goes on a variant, not on a field
+ --> tests/ui/misplaced_belay.rs:8:9
+  |
+8 |         #[belay(mcp)]
+  |         ^

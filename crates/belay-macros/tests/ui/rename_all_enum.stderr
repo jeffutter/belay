@@ -1,0 +1,5 @@
+error: `rename_all` is not supported by `Specs`; remove it and name single commands with `#[command(name = "...")]`
+ --> tests/ui/rename_all_enum.rs:4:11
+  |
+4 | #[command(rename_all = "snake_case")]
+  |           ^^^^^^^^^^

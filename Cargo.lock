@@ -79,6 +79,7 @@ version = "0.1.0"
 dependencies = [
  "belay-core",
  "clap",
+ "heck",
  "proc-macro2",
  "quote",
  "syn 2.0.119",

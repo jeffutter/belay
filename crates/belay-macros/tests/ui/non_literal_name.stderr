@@ -1,0 +1,17 @@
+error: `Specs` needs the name as a string literal: `name = "..."`
+ --> tests/ui/non_literal_name.rs:8:15
+  |
+8 |     #[command(name = NAME)]
+  |               ^^^^
+
+error: `Specs` needs the name as a string literal: `name = "..."`
+  --> tests/ui/non_literal_name.rs:11:15
+   |
+11 |     #[command(name("list"))]
+   |               ^^^^
+
+error: `name` is repeated; keep one
+  --> tests/ui/non_literal_name.rs:14:29
+   |
+14 |     #[command(name = "get", name = "fetch")]
+   |                             ^^^^

@@ -1,0 +1,23 @@
+error: `#[clap(...)]` and `#[structopt(...)]` are not supported here by `Specs`; write `#[command(...)]`
+ --> tests/ui/legacy_clap_attr.rs:5:1
+  |
+5 | #[clap(rename_all = "snake_case")]
+  | ^
+
+error: `#[clap(...)]` and `#[structopt(...)]` are not supported here by `Specs`; write `#[command(...)]`
+ --> tests/ui/legacy_clap_attr.rs:8:5
+  |
+8 |     #[clap(name = "display")]
+  |     ^
+
+error: `#[clap(...)]` and `#[structopt(...)]` are not supported here by `Specs`; write `#[command(...)]`
+  --> tests/ui/legacy_clap_attr.rs:11:9
+   |
+11 |         #[clap(subcommand)]
+   |         ^
+
+error: `#[clap(...)]` and `#[structopt(...)]` are not supported here by `Specs`; write `#[command(...)]`
+  --> tests/ui/legacy_clap_attr.rs:14:5
+   |
+14 |     #[structopt(flatten)]
+   |     ^

@@ -1,0 +1,17 @@
+error: a subcommand group has no record: remove this key (only `hidden_from_skill` applies to a group)
+ --> tests/ui/group_keys.rs:5:13
+  |
+5 |     #[belay(reads)]
+  |             ^^^^^
+
+error: a subcommand group has no record: remove this key (only `hidden_from_skill` applies to a group)
+ --> tests/ui/group_keys.rs:8:32
+  |
+8 |     #[belay(hidden_from_skill, mcp)]
+  |                                ^^^
+
+error: empty `#[belay]` on a subcommand group; remove it or write `#[belay(hidden_from_skill)]`
+  --> tests/ui/group_keys.rs:13:5
+   |
+13 |     #[belay()]
+   |     ^
