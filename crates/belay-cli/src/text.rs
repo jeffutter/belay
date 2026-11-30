@@ -1,0 +1,611 @@
+//! Text arguments that can come from the command line, a file or standard
+//! input.
+//!
+//! A tool flattens one of these types into its `clap` command for each long
+//! text field, then calls `resolve` to get the text. The types keep the raw
+//! `clap` values until then, so parsing never touches the file system or
+//! standard input, and the input rules live here once.
+//!
+//! Each type registers an argument group whose id is [`TextName::NAME`], which
+//! a sibling argument can name, as in `conflicts_with = "answer"`.
+
+use std::fs::File;
+use std::io::{self, IsTerminal, Read};
+use std::marker::PhantomData;
+use std::path::PathBuf;
+
+use belay_core::{Categorize, Category};
+use clap::{
+    Arg, ArgAction, ArgGroup, ArgMatches, Args, Command, FromArgMatches, error::ErrorKind,
+    value_parser,
+};
+use thiserror::Error;
+
+/// One mebibyte, for [`TextName::LIMIT`].
+pub const MIB: u64 = 1024 * 1024;
+
+/// The ids of the flags every tool shares, which no text name may take.
+const SHARED_FLAGS: [&str; 6] = ["db", "json", "text", "role", "author", "session"];
+
+/// The value that stands for standard input.
+const STDIN: &str = "-";
+
+/// Names a text field. Declare one with [`text_name!`](crate::text_name).
+pub trait TextName {
+    /// The long flag or positional name, such as `description`. The file flag
+    /// is `--<NAME>-file`. It must not be the id of a shared flag.
+    const NAME: &'static str;
+    /// The placeholder that help shows for an inline value.
+    const VALUE_NAME: &'static str;
+    /// The help for the inline value.
+    const HELP: &'static str;
+    /// The longest accepted text, in bytes.
+    const LIMIT: u64;
+}
+
+/// Declares a unit struct that implements [`TextName`].
+///
+/// ```
+/// use belay_cli::{MIB, text_name};
+///
+/// text_name!(Description, "description", "DESCRIPTION", "Description text", MIB);
+/// ```
+#[macro_export]
+macro_rules! text_name {
+    ($ty:ident, $name:literal, $value:literal, $help:literal, $limit:expr $(,)?) => {
+        #[derive(Debug, Clone, Copy)]
+        pub struct $ty;
+
+        impl $crate::TextName for $ty {
+            const NAME: &'static str = $name;
+            const VALUE_NAME: &'static str = $value;
+            const HELP: &'static str = $help;
+            const LIMIT: u64 = $limit;
+        }
+    };
+}
+
+/// Standard input, which one command can read once.
+pub struct Input {
+    reader: Box<dyn Read>,
+    is_terminal: bool,
+    used: bool,
+}
+
+impl Input {
+    /// The standard input of the process.
+    pub fn stdin() -> Input {
+        let stdin = io::stdin();
+        let is_terminal = stdin.is_terminal();
+        Self::from_reader(Box::new(stdin), is_terminal)
+    }
+
+    /// Reads from `r` in place of standard input. With `is_terminal`, reading
+    /// is refused as it is for a terminal.
+    pub fn from_reader(r: Box<dyn Read>, is_terminal: bool) -> Input {
+        Input {
+            reader: r,
+            is_terminal,
+            used: false,
+        }
+    }
+
+    /// Hands out the reader to the first argument that asks for it.
+    fn claim(&mut self) -> Result<&mut dyn Read, TextError> {
+        if self.used {
+            return Err(TextError::SecondStdin);
+        }
+        self.used = true;
+        if self.is_terminal {
+            return Err(TextError::Terminal);
+        }
+        Ok(&mut self.reader)
+    }
+}
+
+/// Why a text argument or a [`ByteSource`] could not be resolved.
+#[derive(Debug, Error)]
+pub enum TextError {
+    #[error("cannot read standard input from a terminal")]
+    Terminal,
+    #[error("standard input can be read only once")]
+    SecondStdin,
+    #[error("the input is empty")]
+    Empty,
+    #[error("the input is not valid UTF-8")]
+    NotUtf8,
+    #[error("the input is over the size limit")]
+    TooLong,
+    #[error("cannot read the input")]
+    Io(#[source] io::Error),
+}
+
+impl Categorize for TextError {
+    fn category(&self) -> Category {
+        match self {
+            Self::NotUtf8 | Self::TooLong => Category::Invalid,
+            Self::Terminal | Self::SecondStdin | Self::Empty | Self::Io(_) => Category::Usage,
+        }
+    }
+}
+
+/// Reads at most `max` bytes, so an endless source cannot exhaust memory.
+fn read_up_to(reader: impl Read, max: u64) -> Result<Vec<u8>, TextError> {
+    let mut bytes = Vec::new();
+    reader
+        .take(max)
+        .read_to_end(&mut bytes)
+        .map_err(TextError::Io)?;
+    Ok(bytes)
+}
+
+fn check_length(bytes: &[u8], limit: u64) -> Result<(), TextError> {
+    if bytes.len() as u64 > limit {
+        return Err(TextError::TooLong);
+    }
+    Ok(())
+}
+
+/// Applies the rules for text from standard input or a file.
+fn read_text(reader: impl Read, limit: u64) -> Result<String, TextError> {
+    // Room for the limit, a stripped `\r\n` and one byte that shows overflow.
+    let mut bytes = read_up_to(reader, limit.saturating_add(3))?;
+    if bytes.ends_with(b"\n") {
+        bytes.pop();
+        if bytes.ends_with(b"\r") {
+            bytes.pop();
+        }
+    }
+    // Judged after the strip: a lone newline is empty, so these sources never
+    // yield an empty string.
+    if bytes.is_empty() {
+        return Err(TextError::Empty);
+    }
+    // Length first: a read cut inside a character is too long, not bad UTF-8.
+    check_length(&bytes, limit)?;
+    String::from_utf8(bytes).map_err(|_| TextError::NotUtf8)
+}
+
+/// One occurrence of a text argument, as `clap` parsed it.
+#[derive(Debug, Clone)]
+enum Raw {
+    Inline(String),
+    File(PathBuf),
+}
+
+impl Raw {
+    fn read(self, input: &mut Input, limit: u64) -> Result<String, TextError> {
+        match self {
+            Raw::Inline(value) if value == STDIN => read_text(input.claim()?, limit),
+            Raw::Inline(value) => {
+                check_length(value.as_bytes(), limit)?;
+                Ok(value)
+            }
+            Raw::File(path) if path.as_os_str() == STDIN => read_text(input.claim()?, limit),
+            Raw::File(path) => File::open(&path)
+                .map_err(TextError::Io)
+                .and_then(|file| read_text(file, limit))
+                .map_err(|error| match error {
+                    TextError::Io(source) => TextError::Io(io::Error::new(
+                        source.kind(),
+                        format!("{}: {source}", path.display()),
+                    )),
+                    other => other,
+                }),
+        }
+    }
+}
+
+fn inline_id<N: TextName>() -> String {
+    format!("{}_inline", N::NAME)
+}
+
+fn file_id<N: TextName>() -> String {
+    format!("{}_file", N::NAME)
+}
+
+/// The inline value as a positional. A flag adds `long` to it.
+fn positional_arg<N: TextName>() -> Arg {
+    Arg::new(inline_id::<N>())
+        .value_name(N::VALUE_NAME)
+        .help(N::HELP)
+        .allow_hyphen_values(true)
+}
+
+fn flag_arg<N: TextName>() -> Arg {
+    positional_arg::<N>().long(N::NAME)
+}
+
+fn file_arg<N: TextName>() -> Arg {
+    Arg::new(file_id::<N>())
+        .long(format!("{}-file", N::NAME))
+        .value_name("PATH")
+        .help(format!("{} from a file, or `-` for stdin", N::HELP))
+        .value_parser(value_parser!(PathBuf))
+        .allow_hyphen_values(true)
+}
+
+fn inline_value<N: TextName>(matches: &ArgMatches) -> Option<Raw> {
+    matches
+        .get_one::<String>(&inline_id::<N>())
+        .cloned()
+        .map(Raw::Inline)
+}
+
+/// The value of whichever argument of a flag-and-file pair was given. The
+/// group lets `clap` accept only one of them.
+fn single_value<N: TextName>(matches: &ArgMatches) -> Option<Raw> {
+    inline_value::<N>(matches).or_else(|| {
+        matches
+            .get_one::<PathBuf>(&file_id::<N>())
+            .cloned()
+            .map(Raw::File)
+    })
+}
+
+/// The values of one argument, each with its position on the command line.
+fn indexed<'a, T: Clone + Send + Sync + 'static>(
+    matches: &'a ArgMatches,
+    id: &str,
+    raw: fn(T) -> Raw,
+) -> impl Iterator<Item = (usize, Raw)> + 'a {
+    let indices = matches.indices_of(id).into_iter().flatten();
+    let values = matches.get_many::<T>(id).into_iter().flatten();
+    indices.zip(values.cloned().map(raw))
+}
+
+/// What differs between the text types as `clap` arguments. `clap_traits!`
+/// turns it into the `clap` traits, which a blanket impl cannot do.
+trait Shape: Sized {
+    /// Whether the group accepts more than one value.
+    const MULTIPLE: bool = false;
+
+    fn args() -> Vec<Arg>;
+
+    /// The value when no argument was given, `None` if one is required.
+    fn absent() -> Option<Self>;
+
+    /// The value from the matches, `None` if no argument was given.
+    fn present(matches: &ArgMatches) -> Option<Self>;
+}
+
+/// Adds the arguments of `S` and their group. An update requires nothing.
+fn augment<N: TextName, S: Shape>(command: Command, update: bool) -> Command {
+    assert!(
+        !SHARED_FLAGS.contains(&N::NAME),
+        "text name `{}` is the id of a shared flag",
+        N::NAME
+    );
+    let args = S::args();
+    let group = ArgGroup::new(N::NAME)
+        .args(args.iter().map(|arg| arg.get_id().clone()))
+        .required(!update && S::absent().is_none())
+        .multiple(S::MULTIPLE);
+    command.args(args).group(group)
+}
+
+macro_rules! clap_traits {
+    ($($ty:ident),+) => {$(
+        impl<N: TextName> Args for $ty<N> {
+            fn group_id() -> Option<clap::Id> {
+                Some(clap::Id::from(N::NAME))
+            }
+
+            fn augment_args(command: Command) -> Command {
+                augment::<N, Self>(command, false)
+            }
+
+            fn augment_args_for_update(command: Command) -> Command {
+                augment::<N, Self>(command, true)
+            }
+        }
+
+        impl<N: TextName> FromArgMatches for $ty<N> {
+            fn from_arg_matches(matches: &ArgMatches) -> Result<Self, clap::Error> {
+                Self::present(matches).or_else(Self::absent).ok_or_else(|| {
+                    clap::Error::raw(
+                        ErrorKind::MissingRequiredArgument,
+                        format!("the `{}` argument is required\n", N::NAME),
+                    )
+                })
+            }
+
+            fn update_from_arg_matches(
+                &mut self,
+                matches: &ArgMatches,
+            ) -> Result<(), clap::Error> {
+                if let Some(new) = Self::present(matches) {
+                    *self = new;
+                }
+                Ok(())
+            }
+        }
+    )+};
+}
+
+clap_traits!(
+    TextArg,
+    PositionalText,
+    OptionalPositionalText,
+    RepeatedText,
+    TitlePositional,
+    TitleFlag
+);
+
+/// Optional text: `--<name>` or `--<name>-file`.
+#[derive(Debug, Clone)]
+pub struct TextArg<N: TextName> {
+    value: Option<Raw>,
+    name: PhantomData<N>,
+}
+
+impl<N: TextName> TextArg<N> {
+    pub fn resolve(self, input: &mut Input) -> Result<Option<String>, TextError> {
+        self.value.map(|raw| raw.read(input, N::LIMIT)).transpose()
+    }
+
+    fn new(value: Option<Raw>) -> Self {
+        Self {
+            value,
+            name: PhantomData,
+        }
+    }
+}
+
+impl<N: TextName> Shape for TextArg<N> {
+    fn args() -> Vec<Arg> {
+        vec![flag_arg::<N>(), file_arg::<N>()]
+    }
+
+    fn absent() -> Option<Self> {
+        Some(Self::new(None))
+    }
+
+    fn present(matches: &ArgMatches) -> Option<Self> {
+        single_value::<N>(matches).map(|raw| Self::new(Some(raw)))
+    }
+}
+
+/// Required text: a positional or `--<name>-file`.
+#[derive(Debug, Clone)]
+pub struct PositionalText<N: TextName> {
+    value: Raw,
+    name: PhantomData<N>,
+}
+
+impl<N: TextName> PositionalText<N> {
+    pub fn resolve(self, input: &mut Input) -> Result<String, TextError> {
+        self.value.read(input, N::LIMIT)
+    }
+}
+
+impl<N: TextName> Shape for PositionalText<N> {
+    fn args() -> Vec<Arg> {
+        vec![positional_arg::<N>(), file_arg::<N>()]
+    }
+
+    fn absent() -> Option<Self> {
+        None
+    }
+
+    fn present(matches: &ArgMatches) -> Option<Self> {
+        single_value::<N>(matches).map(|value| Self {
+            value,
+            name: PhantomData,
+        })
+    }
+}
+
+/// Optional text: a positional or `--<name>-file`.
+#[derive(Debug, Clone)]
+pub struct OptionalPositionalText<N: TextName> {
+    value: Option<Raw>,
+    name: PhantomData<N>,
+}
+
+impl<N: TextName> OptionalPositionalText<N> {
+    pub fn resolve(self, input: &mut Input) -> Result<Option<String>, TextError> {
+        self.value.map(|raw| raw.read(input, N::LIMIT)).transpose()
+    }
+
+    fn new(value: Option<Raw>) -> Self {
+        Self {
+            value,
+            name: PhantomData,
+        }
+    }
+}
+
+impl<N: TextName> Shape for OptionalPositionalText<N> {
+    fn args() -> Vec<Arg> {
+        vec![positional_arg::<N>(), file_arg::<N>()]
+    }
+
+    fn absent() -> Option<Self> {
+        Some(Self::new(None))
+    }
+
+    fn present(matches: &ArgMatches) -> Option<Self> {
+        single_value::<N>(matches).map(|raw| Self::new(Some(raw)))
+    }
+}
+
+/// Any number of texts: `--<name>` and `--<name>-file`, each repeatable.
+#[derive(Debug, Clone)]
+pub struct RepeatedText<N: TextName> {
+    /// In command line order, across both flags.
+    values: Vec<Raw>,
+    name: PhantomData<N>,
+}
+
+impl<N: TextName> RepeatedText<N> {
+    /// The texts in command line order. [`TextName::LIMIT`] applies to each
+    /// one.
+    pub fn resolve(self, input: &mut Input) -> Result<Vec<String>, TextError> {
+        self.values
+            .into_iter()
+            .map(|raw| raw.read(input, N::LIMIT))
+            .collect()
+    }
+
+    fn new(values: Vec<Raw>) -> Self {
+        Self {
+            values,
+            name: PhantomData,
+        }
+    }
+}
+
+impl<N: TextName> Shape for RepeatedText<N> {
+    const MULTIPLE: bool = true;
+
+    fn args() -> Vec<Arg> {
+        vec![
+            flag_arg::<N>().action(ArgAction::Append),
+            file_arg::<N>().action(ArgAction::Append),
+        ]
+    }
+
+    fn absent() -> Option<Self> {
+        Some(Self::new(Vec::new()))
+    }
+
+    fn present(matches: &ArgMatches) -> Option<Self> {
+        let mut values: Vec<_> = indexed(matches, &inline_id::<N>(), Raw::Inline)
+            .chain(indexed(matches, &file_id::<N>(), Raw::File))
+            .collect();
+        values.sort_by_key(|&(index, _)| index);
+        (!values.is_empty()).then(|| Self::new(values.into_iter().map(|(_, raw)| raw).collect()))
+    }
+}
+
+/// A required title: a positional that is the text or `-`. It has no file
+/// flag.
+#[derive(Debug, Clone)]
+pub struct TitlePositional<N: TextName> {
+    value: Raw,
+    name: PhantomData<N>,
+}
+
+impl<N: TextName> TitlePositional<N> {
+    pub fn resolve(self, input: &mut Input) -> Result<String, TextError> {
+        self.value.read(input, N::LIMIT)
+    }
+}
+
+impl<N: TextName> Shape for TitlePositional<N> {
+    fn args() -> Vec<Arg> {
+        vec![positional_arg::<N>()]
+    }
+
+    fn absent() -> Option<Self> {
+        None
+    }
+
+    fn present(matches: &ArgMatches) -> Option<Self> {
+        inline_value::<N>(matches).map(|value| Self {
+            value,
+            name: PhantomData,
+        })
+    }
+}
+
+/// An optional title: `--<name>` with the text or `-`. It has no file flag.
+#[derive(Debug, Clone)]
+pub struct TitleFlag<N: TextName> {
+    value: Option<Raw>,
+    name: PhantomData<N>,
+}
+
+impl<N: TextName> TitleFlag<N> {
+    pub fn resolve(self, input: &mut Input) -> Result<Option<String>, TextError> {
+        self.value.map(|raw| raw.read(input, N::LIMIT)).transpose()
+    }
+
+    fn new(value: Option<Raw>) -> Self {
+        Self {
+            value,
+            name: PhantomData,
+        }
+    }
+}
+
+impl<N: TextName> Shape for TitleFlag<N> {
+    fn args() -> Vec<Arg> {
+        vec![flag_arg::<N>()]
+    }
+
+    fn absent() -> Option<Self> {
+        Some(Self::new(None))
+    }
+
+    fn present(matches: &ArgMatches) -> Option<Self> {
+        inline_value::<N>(matches).map(|raw| Self::new(Some(raw)))
+    }
+}
+
+/// A required `PATH` positional for content taken as raw bytes: a file, a
+/// directory or `-` for standard input.
+#[derive(Debug, Clone)]
+pub struct ByteSource {
+    path: PathBuf,
+}
+
+/// Where the content of a [`ByteSource`] is.
+#[derive(Debug, PartialEq, Eq)]
+pub enum Source {
+    /// The bytes of standard input, unchanged and possibly empty.
+    Stdin(Vec<u8>),
+    /// A path for the tool to read. It has not been checked.
+    Path(PathBuf),
+}
+
+impl ByteSource {
+    const ID: &'static str = "path";
+
+    /// Reads standard input, up to `limit` bytes, if the path is `-`.
+    pub fn resolve(self, input: &mut Input, limit: u64) -> Result<Source, TextError> {
+        if self.path.as_os_str() != STDIN {
+            return Ok(Source::Path(self.path));
+        }
+        let bytes = read_up_to(input.claim()?, limit.saturating_add(1))?;
+        check_length(&bytes, limit)?;
+        Ok(Source::Stdin(bytes))
+    }
+
+    fn arg() -> Arg {
+        Arg::new(Self::ID)
+            .value_name("PATH")
+            .help("File, directory (html Bundle) or `-` for stdin")
+            .value_parser(value_parser!(PathBuf))
+    }
+}
+
+impl Args for ByteSource {
+    fn augment_args(command: Command) -> Command {
+        command.arg(Self::arg().required(true))
+    }
+
+    fn augment_args_for_update(command: Command) -> Command {
+        command.arg(Self::arg())
+    }
+}
+
+impl FromArgMatches for ByteSource {
+    fn from_arg_matches(matches: &ArgMatches) -> Result<Self, clap::Error> {
+        match matches.get_one::<PathBuf>(Self::ID) {
+            Some(path) => Ok(Self { path: path.clone() }),
+            None => Err(clap::Error::raw(
+                ErrorKind::MissingRequiredArgument,
+                "the `PATH` argument is required\n",
+            )),
+        }
+    }
+
+    fn update_from_arg_matches(&mut self, matches: &ArgMatches) -> Result<(), clap::Error> {
+        if let Some(path) = matches.get_one::<PathBuf>(Self::ID) {
+            self.path.clone_from(path);
+        }
+        Ok(())
+    }
+}

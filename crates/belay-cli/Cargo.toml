@@ -7,7 +7,7 @@ license.workspace = true
 
 [dependencies]
 belay-core.workspace = true
-clap = { workspace = true, features = ["derive", "env"] }
+clap = { workspace = true, features = ["derive", "env", "string"] }
 thiserror.workspace = true
 
 [dev-dependencies]
