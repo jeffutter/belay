@@ -1,0 +1,861 @@
+# belay phase 1 plan, steps 2 and 3
+
+* **Status:** Draft. Not reviewed, not approved
+* **Date:** 2026-11-30
+* **Design:** [belay-design.md](belay-design.md)
+* **Phase 1 plan:** [belay-phase-1-plan.md](belay-phase-1-plan.md). This document replaces its sections "Open before step 2", "Step 2", "Step 3" and "Verification". Its decisions 1 to 11 are settled and still apply
+* **Written against:** belay `15f2397`, scree v0.7.0 (`3f6d328`), cairn v0.3.0 (`3968fd8`), `rusqlite_migration` 2.9.0, `signal-hook` 0.4.6, `rustix` 1.1.6, `clap` 4.6.10, `rusqlite` 0.43.0
+
+Paths are relative to the belay repository, today `~/src/human-ai-cli`. Paths that start with `scree/` or `cairn/` are in those repositories at the revisions above. This phase changes neither tool, nor home-manager.
+
+## Scope
+
+Step 2 builds the remaining crates, the Nix functions, the workflows, a sample tool and the repository documents. Step 3 publishes belay, points the sample at the published revision and tags `v0.1.0`. Porting scree or cairn is out of scope.
+
+## Decisions
+
+Continues the phase 1 plan's table. Approving this plan answers all of them. "Departs" says what each one changes against the design or a tool.
+
+| # | Question | Answer | Rejected option | Departs |
+|---|---|---|---|---|
+| 12 | Do servers use `run_async`? | No. As in both tools today, a server command builds its own multi-thread runtime and exits 0 on SIGINT or SIGTERM. `run_async` is for waiting commands: a single-threaded runtime that ends by SIGINT | One runner with a switch for the two behaviors | The design says belay-cli runs async commands. A server is a `local` command that the tool runs |
+| 13 | Who reads the shared variables (decision 4 and "the adapter passes facts in")? | The adapter builds an `Env` value from the process and passes it in. belay-core reads `<APP>_*` and the markers from that value only. `SharedArgs` keeps `env` on the `clap` arguments for help and validation, but reports only values typed on the command line | belay-core reading the process. Taking `clap`'s merged value, which loses the rule that chose a role | No |
+| 14 | Which dependencies are added beyond the design's crate table and decision 3? | `thiserror` in every crate with errors. `serde_json` in belay-cli and belay-skill, `serde` in belay-skill. `shlex` in belay-skill. `rustix` (pseudo-terminal), `serde_json` and `tempfile` in belay-test | Writing a shell tokenizer or terminal calls by hand | Crate table |
+| 15 | Where is the database without `XDG_DATA_HOME` and `HOME`? | An error, as scree does | cairn's relative `.local/share`, which depends on the caller's directory | cairn. Migration row |
+| 16 | How long does a process wait for another one's migration? | 30 seconds, then `busy`. The lock also covers the setup hook and the switch to WAL, and the migration transaction is immediate | Waiting without a limit, or only the 5 second busy timeout, which a large rebuild can exceed | No |
+| 17 | How do the two skill formats and `--check` results merge? | One blank line after the header, as cairn. A missing file is `Findings`. Any other read failure is `storage`. `--check` prints its result | Keeping each tool's form | scree and cairn. Migration rows |
+| 18 | Is a drifted lint list caught? | Yes. `mkTool` adds a check that the tool's `clippy.toml` contains every entry of belay's list. A tool may add entries | Leave it to review, as the design does | Design "Testing" |
+| 19 | What is on the lint list? | The phase 1 list with `clap::error::Error::exit` in place of `clap::Error::exit` (clippy reports the old path as unreachable and never fires), plus `clap::Parser::try_parse_from`, `clap::Command::{get_matches, get_matches_from}`, `std::env::args` and `dbg!` | The list as written, with one dead entry | No |
+| 20 | Which `ExecStart` form does the service generator write? | One escaped string, as cairn. With scree's list form, Home Manager renders one `ExecStart=` line per word, which systemd refuses. The platform assertion applies to every tool | Reproduce scree's form | scree. Migration row |
+| 21 | How can the format check of a binary fail? | belay-test runs the binary with a pseudo-terminal on the stream under test, with a run without markers as the control | Pipes only, where JSON is the default and a marker check always passes | Phase 1 plan "Streams are pipes" |
+| 22 | What is in the sample? | The commands `list`, `put`, `seal`, `wait`, `serve`, `status`, `skill`, `doctor`. A conflict, a refusal, a timeout, discovery and an async command need more than one read and one write | Two commands, with several crates unused | Phase 1 outline |
+| 23 | Do BEL-29 and BEL-31 belong in step 2? | No. BEL-29 (doubled file-flag help) is independent and can run at any time. BEL-31 stays with the author and must be decided before the cairn port. Step 2 fixes only the skill's usage lines (BEL-31 item 2, skill part) | Add both to the belay-cli part | No |
+| 24 | How is the reusable release workflow exercised? | A `publish` input. belay's `release-proof.yml` calls it with `publish: false`, which builds and packages the sample and uploads a workflow artifact, with no GitHub release | Untested until a tool port. A real release of the sample | No |
+
+### Migration rows to add to the design on approval
+
+| Behavior that changes | Tool |
+|---|---|
+| Without `--db`, `<APP>_DB`, `XDG_DATA_HOME` and `HOME` the command fails instead of using a relative directory | cairn |
+| An installed skill file that exists and cannot be read is a `storage` error instead of stale | scree |
+| `skill --check` prints its result: cairn's check is silent today, and scree's text changes | scree, cairn |
+| The skill header is followed by one blank line | scree |
+| The Linux service unit has one `ExecStart` line. Today's unit is refused by systemd | scree |
+| Server discovery socket errors move from exit 1 to 8 | scree |
+| An unreadable working directory moves from exit 1 to 8 | scree |
+
+Also on approval: add "run `PRAGMA foreign_key_check` on both machines' databases (phase 1 decision 9)" to the work of Phase 2 in the design's Detailed Implementation Plan. That gives the run its owner: the Phase 2 plan.
+
+## Facts checked for this plan
+
+| Fact | Evidence |
+|---|---|
+| `rusqlite_migration` reads `user_version` outside its transaction, runs pending steps in one transaction with the connection's behavior, checks foreign keys after a marked step and before commit, and returns `DatabaseTooFarAhead` | 2.9.0 `src/lib.rs` (`goto`, `goto_up`), `src/fk_check.rs`, `src/errors.rs` |
+| `ForeignKeyCheckError` fields are private; its `Display` names row, table and parent | 2.9.0 `src/errors.rs` |
+| `rusqlite` 0.43 has `Connection::set_transaction_behavior` | `src/transaction.rs` |
+| `signal_hook::low_level::emulate_default_handler(c_int)` exists with default features off | 0.4.6 `src/low_level/mod.rs`, `signal_details.rs` |
+| `rustix` 1.1.6 feature `pty` has `openpt`, `grantpt`, `unlockpt` and `ptsname` (Linux and Apple) | `src/pty.rs`, `Cargo.toml` |
+| `clap` 4.6.10 has `Command::get_groups`, `Command::get_positionals`, `ArgGroup::get_args`, `ArgGroup::is_required_set`, `Arg::get_index` | `clap_builder` source |
+| Clippy fires for every entry of the list in "belay-cli" and reports `clap::Error::exit` as unreachable | Run on a scratch crate with clippy from Rust 1.100 |
+| A flake in a subdirectory of a git checkout reads `../..` when named as `./examples/sample`, and fails to with a `path:` reference | Run with Nix 2.35.6 |
+| crane builds, lints and tests a workspace in a subdirectory with path dependencies outside it, with `cargoToml`, `cargoLock` and a `postUnpack` that enters the directory | Scratch flake, `nix flake check ./examples/sample`, Linux. `cargoFmt` in that form was not run |
+| The existing 88 tests, `trybuild` included, pass in a crane `cargoNextest` check | Scratch root flake, Linux |
+| In a submodule, git's git directory equals its common directory. A submodule's linked worktree has `core.worktree`. A linked worktree of a bare repository or of a separate git directory has none unless set | git 2.56.1, scratch repositories |
+| A read-only open of a closed WAL database succeeds in a writable directory and creates `-wal` and `-shm` | Python `sqlite3` with SQLite 3.54.0. Not run with `rusqlite` |
+| scree v0.7.0's module renders `ExecStart=<bin>`, `ExecStart=web`, ... and `systemd-analyze verify` refuses the unit | Module evaluated with Home Manager on Linux |
+| The tools differ: `RestartSec` is scree only; the platform assertion is cairn only; `PATH` is set by scree only, with `:/usr/bin:/bin` on macOS and `:/run/current-system/sw/bin:/usr/local/bin:/usr/bin:/bin` on Linux; log names are `scree-web` and `cairn` | each `nix/home-module.nix` |
+| Both lock files are `<db>.sock.lock`, both sockets mode 0600. Both servers exit 0 on SIGINT or SIGTERM on a multi-thread runtime | `scree/src/web/{control,mod}.rs`, `cairn/src/{control,serve}.rs` |
+| scree doesn't write a blank line after the skill header, and it treats an unreadable file as stale. cairn writes one and returns an error | each `src/skill.rs` |
+| Nix opens pseudo-terminals in a build | **Not verified.** The probe ran outside the sandbox. BEL-19's `nix flake check` and the macOS run settle it |
+
+## Step 2: build
+
+Build the parts in the order below. A part is done when its tests and `cargo clippy --all-targets -- -D warnings` pass. Each part uses only earlier parts. Every `Error` type derives `thiserror::Error`, implements `Categorize`, and does not repeat its source in its own text (`ErrorBody` appends the sources).
+
+Root `Cargo.toml` gains each new crate under `members` and `workspace.dependencies` in the part that creates it. New shared versions: `tokio = "1"`, `signal-hook = { version = "0.4", default-features = false }`, `rusqlite = "0.43"`, `rusqlite_migration = "2.9"`, `sha2 = "0.11"`, `shlex = "2"`, `rustix = "1"`, `tempfile = "3"`, `insta = "1"`. `Cargo.lock` changes with each part.
+
+### 1. belay-core
+
+```rust
+// exit.rs
+pub struct ExitRow { pub code: u8, pub names: &'static [&'static str],
+                     pub meaning: &'static str, pub advice: &'static str }
+pub const EXIT_TABLE: &[ExitRow];           // codes 0 to 8, in order
+
+// report.rs
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Status { Done, TimedOut, Findings }
+impl Status { pub fn exit(self) -> u8; }    // 0, 7, 1
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct Warning(pub String);
+pub trait Report { fn status(&self) -> Status; fn warnings(&self) -> &[Warning]; }
+
+// render.rs
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Style { pub color: bool }
+pub trait Render: Report {
+    fn json(&self) -> serde_json::Result<String>;
+    fn text(&self, style: &Style) -> String;
+    fn raw(&self) -> Option<&[u8]>;         // Some: written unchanged in both formats
+}
+
+// identity.rs (adds to ToolInfo, Role, IdentityFlags)
+pub const AGENT_MARKERS: [&str; 4] =
+    ["CLAUDECODE", "AI_AGENT", "CLAUDE_CODE_ENTRYPOINT", "PI_CODING_AGENT"];
+#[derive(Debug, Clone, Default)]
+pub struct Env { pub vars: HashMap<String, String>,
+                 pub stdin_tty: bool, pub stdout_tty: bool, pub stderr_tty: bool }
+impl Env {
+    pub fn get(&self, name: &str) -> Option<&str>;      // empty reads as unset
+    pub fn marker(&self) -> Option<&'static str>;       // first set marker, list order
+}
+impl Role { pub fn label(self, tool: &ToolInfo) -> &'static str; } // "agent" or human_role
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+pub enum RoleReason { Flag, Variable, Marker(&'static str), Terminal, Default }
+pub struct Caller { pub role: Role, pub role_label: &'static str, pub role_reason: RoleReason,
+                    pub author: String, pub session: Option<String>, pub session_explicit: bool }
+pub fn resolve(tool: &ToolInfo, flags: &IdentityFlags, env: &Env, claude_fallback: bool)
+    -> Result<Option<Caller>, ResolveError>;
+
+// format.rs
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+pub enum Format { Json, Text }
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+pub enum FormatReason { Flag, Variable, Marker(&'static str), Terminal, NotTerminal }
+pub fn decide(json: bool, text: bool, tool: &ToolInfo, env: &Env, is_tty: bool)
+    -> Result<(Format, FormatReason), ResolveError>;
+#[derive(Debug, Error)]
+pub enum ResolveError {                       // all Category::Usage
+    #[error("--json and --text cannot be used together")] BothFormats,
+    #[error("{variable} must be {expected}, got {value:?}")]
+    BadValue { variable: String, value: String, expected: String },
+}
+
+// progress.rs
+pub trait Progress: Send + Sync { fn report(&self, done: u64, total: Option<u64>, message: &str); }
+pub struct NoProgress;
+
+// diagnostics.rs
+#[derive(Debug, Clone, Default, Serialize)]
+pub struct Diagnostics {                      // each None field is left out of the JSON
+    pub role: Option<RoleReport>, pub format: Option<FormatReport>,
+    pub database: Option<DatabaseReport>, pub scope: Option<ScopeReport>,
+    pub server: Option<ServerReport>,         // None: the tool has no server
+    #[serde(flatten)] pub tool_fields: BTreeMap<String, serde_json::Value>,
+}
+pub struct RoleReport { pub role: &'static str, pub reason: RoleReason }
+pub struct FormatReport { pub format: Format, pub reason: FormatReason }
+pub struct DatabaseReport { pub path: PathBuf, pub schema_version: Option<u32>,
+                            pub supported: u32, pub problem: Option<String> }
+pub struct ScopeReport { pub kind: &'static str,       // "none", "checkout", "worktree"
+                         pub root: Option<PathBuf>, pub worktree: Option<PathBuf> }
+pub enum ServerReport { NotRunning,
+    Running { address: String, version: Option<String>, pid: Option<u32> },
+    Unreachable { problem: String } }         // serialized with a "state" tag
+impl Report for Diagnostics;  impl Render for Diagnostics;
+```
+
+`ToolInfo` is unchanged. All report structs derive `Debug, Clone, Serialize`. Enum values serialize in snake case. `Marker(name)` serializes as `{"marker":"<name>"}`.
+
+Rules:
+
+* `resolve` returns `Ok(None)` when `human_role` is `None`. Role: `flags.role` (`Flag`), else `<APP>_ROLE` (`Variable`; a value other than `agent` or the human name is `BadValue`), else a marker, else human when `stdin_tty && stdout_tty` (`Terminal`), else agent (`Default`).
+* Author: `flags.author` if not empty, else `<APP>_AUTHOR`, else the role label. Session: `flags.session` if not empty, else `<APP>_SESSION`, else, with `claude_fallback`, `CLAUDE_CODE_SESSION_ID`. `session_explicit` is true for the first two.
+* `decide`: both flags, else the flag, else `<APP>_FORMAT` (`json` or `text`), else a marker means JSON, else text on a terminal, JSON otherwise. The role is not an input.
+* `Diagnostics` text is one `name: value` line per present part. A running server's missing version or process id prints `unknown`.
+
+Exit table (`meaning` and `advice` are the exact strings):
+
+| Code | Names | Meaning | Advice |
+|---|---|---|---|
+| 0 | none | `Success` | `Read the result on standard output.` |
+| 1 | `failure` | `Unexpected error, or a check that found problems` | `With an error, report it. With a result and no error, read the findings.` |
+| 2 | `usage` | `Malformed command line or request` | `Fix the command. Run it with --help.` |
+| 3 | `not_found` | `Missing target or no running server` | `Check the id, or start the server.` |
+| 4 | `invalid`, `refused` | `Content rejected, or a rule forbids the action` | `Read the message. Do not retry unchanged.` |
+| 5 | `conflict` | `Another writer got there first` | `Read the current state, merge, then retry. Do not drop the check that failed.` |
+| 6 | none | `Retired, never assigned` | `` |
+| 7 | none | `Timed out, and a result is printed` | `Run the command again to keep waiting.` |
+| 8 | `storage`, `busy` | `Database, schema or file system error` | `Retry once if the code is busy. Otherwise report it.` |
+
+| File | Change |
+|---|---|
+| `crates/belay-core/src/{exit,report,render,format,progress,diagnostics}.rs` | Create |
+| `crates/belay-core/src/identity.rs` | Add the items above |
+| `crates/belay-core/src/lib.rs` | Export them |
+| `crates/belay-core/tests/contract.rs` | Create |
+| `crates/belay-core/src/error.rs`, `Cargo.toml` | Unchanged. `error.rs` already holds `Category`, `Categorize` and `ErrorBody` |
+
+`tests/contract.rs` cases and results:
+
+* Every code 0 to 8 appears once, in order. Each `Category` has a row for `exit()` that lists `code()`. `Status` exits are 0, 7, 1.
+* Role: each step of the rule wins over all later ones; each of the four markers. An empty marker, role, author and session count as unset. Also one terminal only gives agent; bad `<APP>_ROLE` is `BadValue`; no human role gives `None`; session fallback on and off.
+* Format, the design's six cases with prefix `T` and human role `human`: (`--json`, terminal) JSON/`Flag`; (`T_FORMAT=text`, marker, terminal) text/`Variable`; (marker, terminal) JSON/`Marker`; (role flag human, marker, terminal) JSON; (role flag agent, no marker, terminal) text/`Terminal`; (no marker, piped input, terminal output) text. Also both flags `BothFormats`, bad `T_FORMAT` `BadValue`, no terminal JSON/`NotTerminal`.
+* Diagnostics: JSON of an empty value is `{}`. A tool field appears at the top level. A server without a version renders `unknown`.
+
+### 2. belay-macros
+
+`#[derive(belay_core::Report)]` with `#[report(done)]` implements `::belay_core::Report`: status `Done`, warnings `&[]`. It accepts structs and enums, generics included. No attribute, another key, or a second attribute is a build error whose message says to implement `Report` by hand.
+
+| File | Change |
+|---|---|
+| `crates/belay-macros/src/report.rs` | Create |
+| `crates/belay-macros/src/lib.rs` | Add `#[proc_macro_derive(Report, attributes(report))]` |
+| `crates/belay-core/src/lib.rs` | `pub use belay_macros::Report;` beside the trait |
+| `crates/belay-macros/tests/report.rs` | Create: a struct, a generic struct and an enum report `Done` and no warnings |
+| `crates/belay-macros/tests/ui/report_missing.rs`, `report_other_key.rs`, `report_twice.rs` and their `.stderr` | Create. `tests/ui.rs` already globs the folder |
+
+### 3. belay-cli
+
+```rust
+// parse.rs
+pub trait Parsed: clap::Parser { fn globals(&self) -> Globals; }
+pub struct Cli { /* tool, env, globals, format, reason, caller */ }
+impl Cli {
+    pub fn parse<A: Parsed>(tool: &'static ToolInfo, args: Vec<OsString>, env: Env)
+        -> Result<(Cli, A), ExitCode>;
+    pub fn tool(&self) -> &'static ToolInfo;
+    pub fn env(&self) -> &Env;
+    pub fn globals(&self) -> &Globals;
+    pub fn format(&self) -> (Format, FormatReason);     // for results
+    pub fn style(&self) -> Style;                       // color: stdout terminal, NO_COLOR unset
+    pub fn caller(&self) -> Option<&Caller>;
+    pub fn cwd(&self) -> Result<PathBuf, CliError>;
+    // output.rs
+    pub fn emit<T: Render>(&self, value: &T) -> Result<(), CliError>; // print now, then flush
+    pub fn warn(&self, warning: &Warning);              // for a call that is about to fail
+    pub fn finish<T: Render, E: Categorize>(self, r: Result<T, E>) -> ExitCode;
+    pub fn help_as_usage(self, cmd: clap::Command) -> ExitCode;       // help on stdout, exit 2
+}
+pub fn args_from_process() -> Vec<OsString>;
+pub fn env_from_process() -> Env;                       // skips variables that are not UTF-8
+pub unsafe fn clear_empty_vars(prefix: &str);           // removes empty `<prefix>_*`
+// run_async.rs
+pub fn run_async<F: Future>(f: F) -> Result<F::Output, CliError>;
+#[derive(Debug, Error)]
+pub enum CliError {
+    #[error("cannot read the current directory")] Cwd(#[source] io::Error),          // Storage
+    #[error("cannot start the async runtime")] Runtime(#[source] io::Error),         // Storage
+    #[error("cannot write the output")] Output(#[source] io::Error),                 // Storage
+    #[error("cannot serialize the result")] Serialize(#[source] serde_json::Error),  // Failure
+}
+```
+
+`Cli::parse` and the argument sources:
+
+* A tool's `main` calls, in this order, `unsafe { clear_empty_vars(PREFIX) }` as its first statement, then `Cli::parse(&TOOL, args_from_process(), env_from_process())`.
+* `clap` reads the process environment itself. The passed `Env` supplies identity and format facts. Tests that need both to agree run a binary.
+* Help and version print to standard output and return exit 0. The `clap` kind `DisplayHelpOnMissingArgumentOrSubcommand` prints to standard error and returns 2.
+* Any other `clap` error is `usage`. Its format comes from `decide` with `--json` and `--text` read from the raw arguments before `--`, and the standard error terminal. If `decide` fails, use JSON. JSON: `ErrorBody { code: "usage", message }`, where `message` is the rendered `clap` error without the leading `error: ` and trailing newline. Text: `error: <message>`.
+* Then `decide` for results, and `resolve` with `claude_fallback` true. A `ResolveError` is printed the same way as a parse error.
+
+`global.rs`: `read` takes `db`, `role`, `author` and `session` only when `ArgMatches::value_source` is `CommandLine` (decision 13). The `env` settings stay.
+
+Output:
+
+* `finish` writes the result to standard output, then one `warning: <message>` line per warning to standard error, in both formats, and returns the status's exit code. JSON is `json()` plus a newline. Text is `text()`, with a newline added if it is not empty and has none. `raw()` bytes are written unchanged.
+* On `Err`, the error goes to standard error as `ErrorBody` JSON or `error: <message>`, in the format `decide` gives for the standard error terminal. The exit code is the category's.
+* A broken pipe stops writing and keeps the exit code. Another write error becomes `CliError::Output` on standard error, exit 8. A failed `json()` is `CliError::Serialize`.
+* `Cli` writes through two boxed writers set in `parse`, so unit tests in `output.rs` can pass buffers and a writer that fails.
+
+`run_async` builds a current-thread runtime (`enable_all`), registers a `tokio` SIGINT stream before it first polls `f`, and selects between them. On SIGINT it drops `f`, drops the runtime (which waits for blocking threads), then calls `signal_hook::low_level::emulate_default_handler(SIGINT)`, so the process ends by the signal. SIGTERM keeps its default action. A runtime or signal setup failure is `CliError::Runtime`. It must not be called inside a runtime.
+
+`lints/clippy.toml`:
+
+* `disallowed-methods`: `std::process::exit`, `clap::Parser::{parse, try_parse, parse_from, try_parse_from}`, `clap::Command::{get_matches, get_matches_from}`, `clap::error::Error::exit`, `std::env::{args, args_os, var, var_os, vars, vars_os, current_dir}`, `std::io::{stdin, stdout, stderr}`, one `{ path = "..." }` entry each.
+* `disallowed-macros`: `std::print`, `std::println`, `std::eprint`, `std::eprintln`, `std::dbg`.
+
+| File | Change |
+|---|---|
+| `crates/belay-cli/src/{parse,output,run_async}.rs` | Create |
+| `crates/belay-cli/src/lib.rs`, `global.rs` | Export; decision 13 |
+| `crates/belay-cli/Cargo.toml` | Add `serde_json`, `tokio` (`default-features = false`, `rt`, `signal`, `macros`), `signal-hook` |
+| `crates/belay-cli/lints/clippy.toml` | Create |
+| `crates/belay-cli/src/bin/belay-testtool.rs`, `belay-testtool-plain.rs`, `src/bin/shared/mod.rs` | Create. A test tool with identity (prefix `BELAYTT`) and one without (`BELAYTP`). Commands: `ok [--outcome done\|timed-out\|findings] [--warn <TEXT>]...`, `raw`, `big` (1 MiB of text), `fail <CATEGORY>`, `caller`, `cwd`, `hang` (inside `run_async`: print `ready`, hold a guard that prints `dropped`, wait forever). No arguments calls `help_as_usage` |
+| `crates/belay-cli/tests/{parse,output,no_identity,interrupt}.rs` | Create. They run the two binaries with a cleared environment |
+| `crates/belay-cli/tests/global.rs` | Add the value source cases |
+
+Test cases:
+
+* `parse.rs`: bad flag gives exit 2 with JSON on a pipe; `--text` gives `error: `; `--json --text` gives exit 2 JSON; a flag after `--` does not set the error format; `--help` and `--version` exit 0 on stdout; no arguments prints help, exit 2; bad `BELAYTT_FORMAT` is `usage` JSON; empty `BELAYTT_ROLE` is ignored; `caller` reports `Variable` for `BELAYTT_ROLE=agent` and `Flag` when `--role human` follows the subcommand with that variable set.
+* `output.rs`: each outcome gives exit 0, 7, 1 with a result; each category gives its exit and code; warnings go to stderr in order and stdout stays parseable; `raw` bytes are identical with `--json` and `--text`; `big | closed pipe` exits 0 with empty stderr; `help_as_usage` exit 2.
+* Unit tests in `output.rs`: newline rules, empty text, a writer that fails with another error gives exit 8.
+* `no_identity.rs`: `--role` is a `clap` error; `caller` prints none; format and parse error rules hold.
+* `interrupt.rs`: start `hang`, read `ready`, run `sh -c "kill -INT <pid>"`; within 5 seconds the process ends with signal 2 and stderr holds `dropped`.
+* `global.rs`: a value from a variable is `None` in `Globals`; command line beats variable at any level.
+
+### 4. belay-sqlite
+
+```rust
+pub use rusqlite;                       // features bundled, functions, blob
+pub struct Database { pub migrations: &'static [&'static str],
+                      pub setup: fn(&Connection) -> rusqlite::Result<()> }
+pub fn resolve_path(tool: &ToolInfo, flag: Option<&Path>, env: &Env) -> Result<PathBuf, Error>;
+impl Database {
+    pub fn open(&self, path: &Path) -> Result<Connection, Error>;
+    pub fn open_read_only(&self, path: &Path) -> Result<Connection, Error>;
+    pub fn schema_version(conn: &Connection) -> Result<u32, Error>;
+    pub fn report(&self, path: &Path) -> DatabaseReport;
+}
+pub fn write<T, E: From<Error>>(conn: &mut Connection,
+    f: impl FnOnce(&Transaction) -> Result<T, E>) -> Result<T, E>;
+pub enum Error {
+    Location { variable: String },      // "cannot locate the database: set --db, {variable}, XDG_DATA_HOME or HOME"
+    Directory { path: PathBuf, source: io::Error },       // "cannot create {path}"
+    Lock { path: PathBuf, source: io::Error },            // "cannot lock {path}"
+    LockTimeout { path: PathBuf },      // Busy. "another process is still migrating; {path} stayed locked"
+    SchemaTooNew { found: u32, supported: u32 },
+        // "database schema version {found} is newer than this binary supports ({supported}); upgrade the program"
+    ForeignKeys { path: PathBuf, total: usize, rows: String },
+    Busy(rusqlite::Error),              // Busy. "database busy"
+    Sqlite(rusqlite::Error),            // "database error"
+    Migration(String),                  // any other rusqlite_migration error
+}
+impl From<rusqlite::Error> for Error;   // locked or busy: Busy, else Sqlite
+```
+
+All categories except `Busy` and `LockTimeout` are `Storage`.
+
+* `resolve_path`: `flag`, else `<APP>_DB`, else `$XDG_DATA_HOME/<name>/<name>.db`, else `$HOME/.local/share/<name>/<name>.db`, else `Location`. `<name>` is `tool.name`. Empty values are unset.
+* `open`:
+  1. Create the parent directory.
+  2. Open, set a 5 second busy timeout.
+  3. Read `user_version`. Newer than `migrations.len()`: `SchemaTooNew`, with nothing written.
+  4. If behind, lock `<db>.migrate.lock` (`File::try_lock` every 25 ms, 30 seconds, then `LockTimeout`) and read the version again, with the same refusal.
+  5. Run `setup`, then set `journal_mode=WAL`.
+  6. If behind, set `foreign_keys` off and the transaction behavior to immediate, run `to_latest` with `foreign_key_check()` on the last step, restore deferred, release the lock.
+  7. Set `foreign_keys` on.
+* `rusqlite_migration` errors map: its `RusqliteError` to `Busy` or `Sqlite` with the inner error; `ForeignKeyCheck` to `ForeignKeys`; `DatabaseTooFarAhead` to `SchemaTooNew`; the rest to `Migration`.
+* Decision 9: the upgrade rolls back and the schema and rows are unchanged. `ForeignKeys` reads: `{total} rows in {path} break a foreign key, so it was not upgraded. List them with: sqlite3 {path} 'PRAGMA foreign_key_check'. Back the file up, delete or correct those rows, and run the command again.` followed by up to 10 lines of the library's row text (`rows`).
+* An empty `migrations` list skips steps 4 and 6.
+* `open_read_only` opens with the read-only flag, sets the busy timeout and refuses a newer version. It runs no `setup`, creates no database and does not migrate. SQLite may create `-wal` and `-shm` files. A missing file is an error.
+* `report` never fails: it fills `path`, `supported`, the version if readable without the newer check, and `problem` (`missing`, `newer than supported`, `behind`, or the error text). It creates no database.
+* `write` runs `f` in an immediate transaction and commits on `Ok`.
+
+| File | Change |
+|---|---|
+| `crates/belay-sqlite/Cargo.toml` | Create. `belay-core`, `rusqlite`, `rusqlite_migration`, `thiserror`; dev `tempfile` |
+| `crates/belay-sqlite/src/lib.rs`, `src/migrate.rs` | Create |
+| `crates/belay-sqlite/tests/migrate.rs` | Create |
+| `crates/belay-sqlite/tests/fixtures/cairn_v1.sql` to `cairn_v4.sql` | Create from `SCHEMA_V1` to `SCHEMA_V4` in `cairn/src/db.rs` |
+
+Test cases:
+
+* Path precedence for all five outcomes, empty values included.
+* Fresh database: version 4, `journal_mode` WAL, `foreign_keys` 1, busy timeout 5000. `setup` that sets `auto_vacuum=FULL` leaves `auto_vacuum` 1.
+* From each version 0 to 3: ends at 4.
+* cairn 3 to 4 with one row each in `artifacts`, `revisions`, `blobs`, `revision_files`, `comments`, `embeds`: every count stays 1.
+* A step that calls a function registered by `setup` migrates.
+* Version 9: `SchemaTooNew`, the database file's bytes unchanged.
+* A violation already present, and one made by a step: `ForeignKeys` with the repair text, version and rows unchanged.
+* Two processes (the test runs its own binary twice with an ignored helper test) upgrade a step `CREATE TABLE once(x); INSERT INTO once VALUES (1)`: both succeed, one row.
+* A held lock with a short timeout (a unit test of the internal function): `LockTimeout`, category `Busy`. A held write lock in `write`: category `Busy`.
+* If the foreign key cases cannot pass with the library, stop and report. The design's fallback is belay's own migration code, which needs a plan change.
+* `open_read_only`: missing file errors and creates nothing; newer refused; old version opens. `report` for missing, current, behind and newer.
+
+### 5. belay-git
+
+```rust
+pub enum Scope { None, Checkout { root: PathBuf }, Worktree { root: PathBuf, worktree: PathBuf } }
+pub fn detect(dir: &Path) -> Result<Scope, Error>;
+impl Scope { pub fn report(&self) -> ScopeReport; }
+pub enum Error { Run { dir: PathBuf, source: io::Error },      // "cannot run git in {dir}"
+                 Path { path: PathBuf, source: io::Error } }   // "cannot resolve {path}"
+```
+
+Both are `Storage`. `Ok(None)` covers a non-zero git exit and a bare repository. `Err` means git could not start (git missing, `dir` missing) or a reported path cannot be made canonical. A tool that treats these as no scope today writes `unwrap_or(Scope::None)` when ported.
+
+The code starts from `scree/src/scope.rs::detect` without the `--show-superproject-working-tree` check, so a submodule is its own project. Paths are canonical and may be any bytes. `head` and `resolve_commit` stay in scree.
+
+| File | Change |
+|---|---|
+| `crates/belay-git/Cargo.toml` (`belay-core`, `thiserror`; dev `tempfile`), `src/lib.rs`, `tests/scope.rs` | Create |
+
+Test cases (real repositories, `GIT_CONFIG_GLOBAL=/dev/null`, `GIT_DIR` and `GIT_WORK_TREE` removed):
+
+| Directory | Result |
+|---|---|
+| Outside a repository; inside `.git` | `None` |
+| Main checkout, and a subdirectory of it | `Checkout` |
+| Linked worktree | `Worktree` with the main root |
+| Submodule | `Checkout` of the submodule |
+| Linked worktree of a submodule | `Worktree` with the submodule root |
+| Bare repository; linked worktree of it | `None` |
+| Separate git directory, main checkout | `Checkout` |
+| Its linked worktree, without `core.worktree` | `None` |
+| Its linked worktree, with `core.worktree` | `Worktree` |
+| Through a symlink | Canonical paths |
+| A missing directory | `Err(Run)` |
+
+### 6. belay-discovery
+
+```rust
+pub struct Status<T> {
+    pub version: Option<String>, pub pid: Option<u32>,   // left out when None
+    #[serde(flatten)] pub app: T,                        // T has no `version` or `pid` field
+}
+impl<T> Status<T> { pub fn current(version: &str, app: T) -> Status<T>; }  // this process id
+pub struct Claim;                                        // holds the lock
+impl Claim {
+    pub fn acquire(db: &Path) -> Result<Claim, Error>;
+    pub fn bind(self) -> Result<Bound, Error>;
+}
+pub struct Bound;                                        // drop removes the socket, then unlocks
+impl Bound { pub fn answerer<T: Serialize>(&self, status: &Status<T>) -> Result<Answerer, Error>; }
+pub struct Answerer;
+impl Answerer { pub async fn run(self) -> Result<Infallible, Error>; }   // Send; runs until dropped
+pub fn query<T: DeserializeOwned>(db: &Path) -> Result<Option<Status<T>>, Error>;  // blocking
+pub fn report<T: DeserializeOwned>(db: &Path, address: impl Fn(&T) -> String) -> ServerReport;
+pub enum Error {
+    Lock { path: PathBuf, source: io::Error },           // "cannot lock {path}"                  Storage
+    AlreadyServing { db: PathBuf, holder: Option<Box<Status<serde_json::Map<String, Value>>>> },
+                                                         // "a server is already serving {db}"    Failure
+    Listen { path: PathBuf, source: io::Error },         // "cannot listen on {path}"             Storage
+    Query { path: PathBuf, source: io::Error },          // "cannot ask the server at {path}"     Storage
+    Reply { path: PathBuf, reason: String },             // "bad reply from {path}: {reason}"     Storage
+}
+```
+
+* Start from `cairn/src/control.rs`. Socket `<db>.sock`, lock `<db>.sock.lock`, created with default permissions and never removed. The socket is set to 0600. The database's directory must exist.
+* `acquire` takes the lock without waiting. If it is held, it queries the holder and returns `AlreadyServing`. A tool builds its own message from `holder` (for example the URL in `app`).
+* `bind` replaces a stale socket, leaves any other file alone (binding then fails), and sets the listener non-blocking. Clients that connect before `run` wait in the backlog.
+* `answerer` serializes the status once (a reply over 4096 bytes is `Reply`) and clones the listener. `run` must be inside a `tokio` runtime. The tool spawns it and keeps `Bound` until its listeners have stopped.
+* Protocol as today: one request line (`status`), one reply line; another request gets `{"error":"unknown request"}`. Limits: request 64 bytes, reply 4096, 2 seconds on each side.
+* `query` returns `None` for the error kinds `NotFound`, `NotADirectory`, `ConnectionRefused`, `InvalidInput`.
+* `report` maps `Ok(None)` to `NotRunning`, a status to `Running`, an error to `Unreachable`.
+
+| File | Change |
+|---|---|
+| `crates/belay-discovery/Cargo.toml` (`belay-core`, `serde`, `serde_json`, `thiserror`, `tokio` `net`, `io-util`, `time`, `rt`; dev `tempfile`, `tokio` `macros`, `rt-multi-thread`), `src/lib.rs`, `tests/discovery.rs` | Create |
+
+Test cases: round trip with version and process id; second claim gives `AlreadyServing` with the holder, and without it before `run`; the claim succeeds after drop; drop removes the socket; stale socket replaced and `query` on it gives `None`; a regular file at the socket path is left unchanged and `bind` fails; socket mode 0600; unknown request reply; a stalled client does not block the next query; a peer that never replies fails within 3 seconds; an oversized reply is `Reply`; a reply without `version` and `pid` reads as `None`; a struct with only the tool fields reads a new reply; `report` for the three states.
+
+### 7. belay-skill
+
+```rust
+pub struct Skill<'a> {
+    pub tool: &'a ToolInfo, pub description: &'a str,    // one line
+    pub template: &'a str, pub slots: &'a [(&'a str, &'a str)],
+    pub command: clap::Command, pub specs: Vec<CommandSpec>,
+    pub advice: &'a [(u8, &'a str)],                     // replaces a row's default advice
+}
+impl Skill<'_> {
+    pub fn generate(&self) -> Result<Generated, Error>;
+    pub fn check(&self, path: &Path) -> Result<SkillCheck, Error>;
+}
+pub struct Generated(pub String);                        // Report Done; raw() is the file
+pub enum SkillState { Current, Different, Missing }
+pub struct SkillCheck { pub path: PathBuf, pub state: SkillState }
+    // Report: Done if Current, else Findings. JSON {"path","state"}. Text "{state}: {path}"
+pub enum Error {
+    UnknownSlot(String), UnusedSlot(String), UnterminatedSlot, ReservedSlot(String),
+    Description,                    // holds a line break
+    UnknownExit(u8), MissingRecord(String),
+    Read { path: PathBuf, source: io::Error },           // Storage
+}                                                        // the rest are Failure
+pub mod testing { pub fn assert_prose_parses(skill: &Skill<'_>); }
+```
+
+`generate` returns an error where the phase 1 outline returned a `String`.
+
+File layout, ending in exactly one newline. `hash` is the SHA-256 of the body in lower-case hex. The blank line is not part of the body.
+
+```text
+---
+name: {tool.name}
+description: {description}
+{tool.name}_version: {tool.version}
+hash: {hash}
+---
+
+{body}
+```
+
+* The body is the template with one pass of `{{name}}`. Slot values lose trailing white space and are not rescanned. `reference` and `input` are built in; the template must use both, and a tool slot of that name is `ReservedSlot`.
+* `input` (with the tool name filled in):
+
+  ```text
+  Pass long or Markdown text through standard input with a quoted heredoc, so the shell changes nothing:
+
+      {name} <command> --<field>-file - <<'EOF'
+      Text with `backticks`, $(parentheses) and "quotes" arrives as written.
+      EOF
+
+  Only one argument per call can read standard input. For several long fields, write each to a file and pass its `--<field>-file` flag.
+  ```
+
+* `reference`:
+  1. `Global flags, accepted by every command:` and one bullet per global argument.
+  2. One section per command that has a record with `in_skill`, in `clap` order: a level 3 heading holding the usage line in backticks, the `about` text, then one bullet per non-global argument. `help` and hidden arguments are skipped. A command without subcommands and without a record is `MissingRecord`. A group without a record gets no section; its children do.
+  3. `Exit codes:` and a table `Code | Name | Meaning | What to do` from `EXIT_TABLE`, without row 6.
+* Usage line: command path, then positionals by index, then `[OPTIONS]` if there are other non-global flags, then `<COMMAND>` or `[COMMAND]`. A required positional is `<NAME>`, an optional one `[NAME]`, with `...` when it repeats. A positional that shares an argument group with flags is written with them in its own position, such as `<ID> <BODY|--body-file <PATH>>`; angle brackets if the argument or the group is required, square otherwise. This does not use `clap`'s usage line, which lists such groups first.
+* Argument bullet: `` `--flag <VALUE>`: help (values: a, b; default x; required; env X) ``, parts omitted when empty (the form in `scree/src/skill.rs::describe`).
+* `check` compares bytes. `NotFound` is `Missing`; another read error is `Read`.
+* `assert_prose_parses` reads the template and tool slots (not the built-ins). It joins lines ending in `\`, takes lines in fenced blocks and lines indented four spaces that start with `{name} `, splits them with `shlex`, cuts at the first word that starts with `<<` or equals `|`, `>`, `>>`, `&&` or `;`, and parses the words with the command. Heredoc content lines are skipped up to the delimiter. Help and version count as parsed. An unbalanced quote, a parse error or no command found panics with the line.
+
+| File | Change |
+|---|---|
+| `crates/belay-skill/Cargo.toml` (`belay-core`, `clap`, `sha2`, `shlex`, `serde`, `serde_json`, `thiserror`; dev `clap` `derive`, `env`, `belay-cli`, `insta`, `tempfile`) | Create |
+| `crates/belay-skill/src/{lib,reference,template,testing}.rs`, `tests/skill.rs`, `tests/snapshots/` | Create |
+
+Test cases: a snapshot of a test tool with a group, a hidden command, a hidden group, a `web`-style command with a child, a text positional after an `ID`, a required group of flags; header fields and hash over the body; each `Error` variant; values containing `{{x}}` kept; advice replaced; usage line `<ID> <BODY|--body-file <PATH>>`; check `Current`, `Different` (one added byte), `Missing`, and a directory as `Read`; prose cases for fence, indented block, heredoc opener, continuation, pipe, a bad line (panics) and no line (panics).
+
+### 8. belay-test
+
+```rust
+pub struct Binary<'a> { pub path: &'a Path, pub tool: &'a ToolInfo,
+                        pub ok: &'a [&'a str],      // succeeds on an empty database, e.g. ["list"]
+                        pub bad: &'a [&'a str] }    // a parse error
+pub fn check_binary(b: Binary<'_>);                 // panics with the check's name
+pub fn assert_error(out: &std::process::Output, category: Category);
+pub fn assert_status(out: &std::process::Output, status: Status);
+```
+
+Every run removes inherited `<APP>_*` variables, the four markers, `CLAUDE_CODE_SESSION_ID` and `NO_COLOR`, sets `HOME`, `XDG_DATA_HOME` and `<APP>_DB` inside a temporary directory, runs there, closes standard input and fails after 10 seconds. "Terminal" means that stream alone is a pseudo-terminal (`rustix`: open, grant, unlock, name, open without a controlling terminal; the parent keeps the child side open, reads without blocking until the child has exited and the buffer is empty, and drops `\r`).
+
+| Check name | Run | Expected |
+|---|---|---|
+| `parse-error` | `bad`, pipes | Exit 2, empty stdout, stderr JSON with code `usage` |
+| `error-text-control` | `bad`, stderr terminal, no marker | stderr starts `error: ` |
+| `error-marker` | `bad`, stderr terminal, `CLAUDECODE=1` | stderr JSON, code `usage` |
+| `text-control` | `ok`, stdout terminal, no marker | Exit 0, stdout is not a JSON value |
+| `marker` | `ok`, stdout terminal, each marker in turn | stdout is JSON |
+| `format-flags` | `ok --text` with a marker; `ok --json` without | Not JSON; JSON |
+| `format-variable` | `ok`, marker, `<APP>_FORMAT=text`; no marker, `=json` | Not JSON; JSON |
+| `role-format` | With a human role: `ok --role <human>`, marker | JSON |
+| `skill-stale` | `skill --check <file holding "stale">` | Exit 1, a result on stdout |
+| `skill-current` | `skill` into a file, then `skill --check` it | Exit 0 and 0 |
+
+`assert_error`: exit equals `category.exit()`, stdout empty, the last stderr line is JSON with `category.code()`. `assert_status`: exit equals `status.exit()` and stdout is not empty.
+
+| File | Change |
+|---|---|
+| `crates/belay-test/Cargo.toml` (`belay-core`, `serde_json`, `tempfile`, `rustix` `pty`, `fs`) | Create |
+| `crates/belay-test/src/{lib,assert,pty}.rs` | Create |
+| `crates/belay-test/src/bin/belay-faketool.rs` | Create. A small hand-written tool that passes every check under its own name. Started through a symlink named `broken-<check name>`, it breaks that one behavior |
+| `crates/belay-test/tests/check.rs` | Create. The correct tool passes. Each of the ten `broken-*` links panics with its check name. `assert_error` and `assert_status` pass and fail on made outputs |
+
+### 9. Packaging and repository
+
+#### `nix/mk-tool.nix`
+
+```nix
+{ pkgs, craneLib, src, pname, clippyToml, binary ? pname, commonArgs ? { }
+, clippyExtraArgs ? "--all-targets -- -D warnings", nextestExtraArgs ? ""
+, nativeCheckInputs ? [ ], extraChecks ? { } }
+# => { package, skill, checks }
+```
+
+* Defaults, overridden by `commonArgs` (the two input lists are appended): `inherit src pname; strictDeps = true; nativeBuildInputs = [ pkgs.clang ]; buildInputs` = `libiconv` on Darwin; on Linux `RUSTFLAGS = "-Clinker=clang -Clink-arg=--ld-path=${pkgs.mold}/bin/mold"`.
+* `package`: `buildPackage` with `buildDepsOnly` artifacts and `doCheck = false`.
+* `skill`: runs `<binary> skill > $out/SKILL.md`, then `<binary> skill --check` on it.
+* `checks`: `build`, `skill`, `clippy` (`clippyExtraArgs`), `fmt` (`cargoFmt` with the same arguments), `nextest` (`nextestExtraArgs`, `nativeCheckInputs`), `lints`, then `extraChecks`.
+* `lints` reads both TOML files with `builtins.fromTOML` and fails, naming them, when an entry path of belay's `disallowed-methods` or `disallowed-macros` is absent from `clippyToml`. The comparison is `nix/lint-diff.nix { expected, actual } -> [ path ]`.
+* Embedded assets (cairn's `PELE_JS`, `HTMX_JS`) go in `commonArgs`. scree's `test-routes` goes in both extra argument strings and `git` in `nativeCheckInputs`. Herdr mods, dev shells and a tool's module check stay in the tool's flake: a mod derivation substitutes `${package}/bin/<name>` itself and is added to `packages` and `extraChecks`.
+
+#### `nix/mk-service-module.nix`
+
+```nix
+{ self, optionName, pname, envPrefix, subcommand, defaultPort, description
+, binary ? pname, logName ? optionName, restartSec ? null, path ? (pkgs: [ ]) }
+# => a Home Manager module defining services.<optionName>
+```
+
+| Part | Value |
+|---|---|
+| Options | `enable`; `package` (default `self.packages.<system>.default`); `port` (default `defaultPort`); `extraArgs` (list of strings) |
+| Command | `<package>/bin/<binary> <subcommand> --port <port>` then `extraArgs` |
+| Assertion | Darwin or Linux |
+| Database | `<envPrefix>_DB=<xdg.dataHome>/<pname>/<pname>.db` |
+| `PATH` | Only when `path pkgs` is not empty: `makeBinPath` of it, then `:/usr/bin:/bin` (Darwin) or `:/run/current-system/sw/bin:/usr/local/bin:/usr/bin:/bin` (Linux) |
+| launchd | `launchd.agents.<optionName>`: `ProgramArguments` list, `RunAtLoad`, `KeepAlive`, `~/Library/Logs/<logName>.log` and `.err.log` |
+| systemd | `systemd.user.services.<optionName>`: `ExecStart` one string, each word quoted with `builtins.toJSON` after replacing `%` with `%%` and `$` with `$$`; `Restart=always`; `RestartSec` only when set; `Unit.Description`; `WantedBy=default.target` |
+
+scree's arguments: `optionName = "scree-web"`, `pname = "scree"`, `subcommand = "web"`, `defaultPort = 7733`, `restartSec = "5"`, `path = pkgs: [ pkgs.git ]`. cairn's: `optionName = pname = "cairn"`, `subcommand = "serve"`, `defaultPort = 7878`. Option descriptions are generic; a port can add its own text later.
+
+`nix/checks/service-module.nix` evaluates both argument sets with a stub package for `x86_64-linux` and `aarch64-darwin` homes, with `extraArgs = [ "--bind" "0.0.0.0" ]`, and asserts every cell of the table, including: the rendered Linux unit file has exactly one `ExecStart=` line, which holds the port and both extra words; cairn has no `RestartSec` and no `PATH`; scree has both.
+
+#### Root flake and files
+
+New inputs: `crane`, `home-manager` (following `nixpkgs`, used by checks). Outputs: `lib.{mkTool, mkServiceModule}`, `devShells.default` (adds `cargo-release`, `git`), `formatter`, and per system:
+
+| Check | Expected |
+|---|---|
+| `build`, `clippy`, `fmt` | The workspace builds, lints with `-D warnings`, is formatted |
+| `nextest` (`git` in `nativeCheckInputs`) | All tests pass |
+| `core-deps` | `check-core-deps.sh` and `--self-test` pass, offline |
+| `service-module` | As above |
+| `mk-tool` | `mkTool` on `nix/checks/fixture` builds, and all its checks pass; `lint-diff` returns the removed entry for a list with one entry taken out |
+
+The root source is a `lib.fileset` of `Cargo.toml`, `Cargo.lock`, `crates/` and `scripts/`. `fixture` is a dependency-free crate with its own workspace, whose binary answers `skill` and `skill --check`.
+
+| File | Change |
+|---|---|
+| `flake.nix`, `flake.lock` | As above |
+| `nix/mk-tool.nix`, `nix/mk-service-module.nix`, `nix/lint-diff.nix`, `nix/checks/service-module.nix`, `nix/checks/mk-tool.nix` | Create |
+| `nix/checks/fixture/{Cargo.toml,Cargo.lock,src/main.rs,clippy.toml}` | Create |
+| `scripts/check-core-deps.sh` | Create. Fails if `cargo tree -p belay-core -e normal --prefix none --format '{p}'` names `clap`, `axum`, `rmcp` or `tokio`. `--self-test` copies the tree, and for `axum`, then `rmcp`, adds a local empty crate of that name as a dependency of belay-core and expects failure naming it. Runs `cargo tree --offline` |
+| `scripts/check-public.sh` | Create. See step 3. `--self-test` builds a temporary repository with one allowed commit (passes), then a commit holding `docs/designs/x.md` (fails), then one whose allowed file names it (fails) |
+| `crates/belay-cli/tests/inventory/main.rs` | Reword the four comments that cite the plan ("The phase 1 plan allows", "record table of the phase 1 plan", "a table of the plan") so no public file refers to a private document |
+| `.github/workflows/rust-ci.yml`, `rust-audit.yml`, `rust-release.yml`, `ci.yml`, `audit.yml` | Create |
+
+Workflows. Steps and action versions are copied from `scree/.github/workflows/` and `cairn/.github/workflows/`.
+
+| Workflow | Inputs and secrets | Jobs |
+|---|---|---|
+| `rust-ci.yml` (`workflow_call`) | `flake-dir` (string, `.`), `build` (boolean, true), `os` (JSON list, `["ubuntu-latest","macos-latest"]`), `cachix-name` (string, `jeffutter`). Secret `CACHIX_AUTH_TOKEN`, not required | `check`, matrix over `os`, no fail-fast: checkout, install Nix, Cachix, `nix flake check --accept-flake-config ./<flake-dir>`, then, if `build`, `nix build --accept-flake-config ./<flake-dir>`. belay passes `build: false` for its root, which has no default package |
+| `rust-audit.yml` (`workflow_call`) | `working-directory` (string, `.`). No secret | `audit`: checkout, stable toolchain, cache, `rustsec/audit-check@v2` with `token: ${{ github.token }}` and `working-directory`. Permissions `contents: read`, `checks: write` |
+| `rust-release.yml` (`workflow_call`) | `binary` (required), `manifest-dir` (string, `.`), `flake-dir` (string, `.`), `env-command` (string, empty), `publish` (boolean, true), `cachix-name`. Secret `CACHIX_AUTH_TOKEN`, not required | `publish`, matrix: (`ubuntu-latest`, `linux`, `x86_64-unknown-linux-gnu`, `x86_64`), (`macos-latest`, `macos`, `aarch64-apple-darwin`, `aarch64`). Checkout, Nix, Cachix, `nix build` and `nix flake check` of `flake-dir`; if `env-command` is set, run it with `bash -c` and append its output, `NAME=value` lines, to `$GITHUB_ENV`; stable toolchain with the target; `cargo build --release --locked --target ... --manifest-path <manifest-dir>/Cargo.toml`; in `<manifest-dir>/target/<target>/release`, strip and write `<binary>-<ref name>-<os>-<arch>.tar.gz` (a `/` in the ref name becomes `-`) and `.sha256`; if `publish`, `softprops/action-gh-release@v3`, else `actions/upload-artifact@v4`. Permissions `contents: write` |
+| `ci.yml` (push to `main`, pull requests) | Passes only `CACHIX_AUTH_TOKEN` | `check`: `./.github/workflows/rust-ci.yml` with `build: false`. `scripts` (both systems): `nix develop -c scripts/check-core-deps.sh --self-test`, `scripts/check-public.sh --self-test` |
+| `audit.yml` (daily, `Cargo.*` pushes, pull requests) | None | `rust-audit.yml` for `.` |
+
+Reusable workflows get only the secret named. Tools call them by commit hash.
+
+### 10. Sample tool
+
+`examples/sample/` is its own workspace, package `belay-sample`, binary `sample`. `TOOL = ToolInfo { name: "sample", env_prefix: "SAMPLE", human_role: Some("human"), version }`. During step 2 each belay dependency is one line, `belay-<crate> = { path = "../../crates/belay-<crate>" }`. It depends on all of belay-core, cli, skill, sqlite, git, discovery, and belay-test for tests (belay-macros through belay-core). Third-party dependencies are only ones the root workspace already locks: `clap`, `serde`, `serde_json`, `thiserror`, `tokio` (`rt-multi-thread`, `net`, `signal`, `time`, `macros`); dev `tempfile`.
+
+| Command | Record | Behavior | Result (JSON) |
+|---|---|---|---|
+| `list` | reads | All notes by name. Text `no notes` when empty | `{"notes":[Note]}` |
+| `put <NAME> <BODY\|--body-file PATH> --base <REV>` | writes, needs_dir | `--base` is the revision the caller read, 0 for a new note. Sealed note: `refused`, "note `a` is sealed". Other revision: `conflict`, "note `a` is at revision 1, not 0". Stores the git root of the caller's directory | `Note` |
+| `seal <NAME>` | writes, human_only | Agent: `refused`, "only the human role may seal a note", checked before the database. Missing: `not_found` | `Note` |
+| `wait <NAME> --after <REV> [--timeout <SECONDS>]` | reads | Async, default 30 seconds. Opens the database for each check, every 100 ms, until the revision is above `--after`. A missing note is revision 0. Reports to a `&dyn Progress` | `{"note":Note\|null,"timed_out":bool}`; status `TimedOut` when true |
+| `serve [--port <PORT>]` | local, hidden | Port default 7979. Opens the database, claims, binds `127.0.0.1:<port>` (accepts and closes connections), binds the socket, registers SIGINT and SIGTERM, starts the answerer, emits `{"address","database"}`, runs until a signal, exits 0 | as left |
+| `status` | reads | The server's `{"address"}`, else `not_found`, "no sample server is running for <db>" | `{"address"}` |
+| `skill [--check <PATH>]` | local, needs_dir, hidden | belay-skill | `Generated` or `SkillCheck` |
+| `doctor` | reads, needs_dir | `Diagnostics` with role, format, `Database::report`, `Scope::report`, discovery `report` | `Diagnostics` |
+
+`Note` is `{name, body, revision, sealed, author, project_root}`. `BODY` is `PositionalText` named `body`, limit 1 MiB. A bare `sample` calls `help_as_usage`.
+
+Schema, the only migration:
+
+```sql
+CREATE TABLE notes (
+    name TEXT PRIMARY KEY,
+    body TEXT NOT NULL,
+    revision INTEGER NOT NULL,
+    sealed INTEGER NOT NULL DEFAULT 0 CHECK (sealed IN (0, 1)),
+    author TEXT NOT NULL,
+    project_root TEXT
+);
+```
+
+`src/logic.rs` holds `Ctx { caller: Caller, cwd: PathBuf, db: PathBuf }`, the result types, `Error`, and `list`, `put`, `seal` and `async fn wait(ctx, input, progress: &dyn Progress)`. It imports no `clap` and nothing from `main.rs`. `Error` has `Cli`, `Text`, `Db`, `Git`, `Discovery` and `Skill` (transparent, keeping each category) and `Conflict`, `Refused`, `NotFound`, `Server(io::Error)` (`storage`: the runtime, listener or signal setup of `serve`). `src/main.rs` holds the `clap` types deriving `Specs`, `global_args!("SAMPLE", human = "human")`, dispatch and the server, with `#[allow(clippy::disallowed_methods)]` or `disallowed_macros` only where a reason is written.
+
+`skill/template.md` is `# sample`, `{{purpose}}`, `## Long text` with `{{input}}`, `## Command reference` with `{{reference}}`. `skill/purpose.md` says it keeps notes and shows `sample list` and a `sample put plan --base 0 --body-file - <<'EOF'` heredoc. Description: `Keep short notes with sample. A test tool for belay.`
+
+| File | Change |
+|---|---|
+| `examples/sample/{Cargo.toml,Cargo.lock,clippy.toml,src/main.rs,src/logic.rs,skill/template.md,skill/purpose.md,tests/contract.rs}` | Create. `clippy.toml` is a copy of belay's list |
+| `examples/sample/flake.nix`, `flake.lock` | Create. Step 2 form below |
+| `scripts/sample-current.sh` | Create. Copies the tracked and untracked, not ignored, files to a temporary directory; replaces `git = "...", rev = "..."` on lines starting `belay-` in the sample's manifest with the path form; fails if a `git =` remains; runs `cargo nextest run` and `cargo clippy --all-targets -- -D warnings` on the sample there, without `--locked`. `--self-test` appends `compile_error!("current");` to the copy's belay-core and expects that failure |
+| `scripts/check-lints.sh` | Create. Makes the same copy. First checks that clippy passes, that the sample's `clippy.toml` equals belay's, and that the script's snippet table has exactly the list's entries. Then, for each entry, appends a function making that call and expects clippy to fail naming that path. Any "does not refer to a reachable" warning fails the script |
+| `.github/workflows/ci.yml` | Add `sample`: `rust-ci.yml` with `flake-dir: examples/sample`; and `sample-cargo` on both systems: `cargo build --locked --manifest-path examples/sample/Cargo.toml`, `sample-current.sh` and `--self-test`, `check-lints.sh` |
+| `.github/workflows/audit.yml` | Add `rust-audit.yml` for `examples/sample` |
+| `.github/workflows/release-proof.yml` | Create. Push to `main` and manual: `rust-release.yml` with `binary: sample`, `manifest-dir` and `flake-dir: examples/sample`, `publish: false` |
+
+Sample flake, step 2. Inputs `nixpkgs`, `flake-utils`, `rust-overlay`, `crane`. It is named as `./examples/sample` from the checkout, never with `path:`, and Nix sees only files git tracks.
+
+```nix
+mkTool = import ../../nix/mk-tool.nix;
+tool = mkTool {
+  inherit pkgs craneLib;
+  src = lib.fileset.toSource { root = ../..;
+    fileset = lib.fileset.unions [ ../../Cargo.toml ../../crates ./. ]; };
+  pname = "belay-sample"; binary = "sample"; clippyToml = ./clippy.toml;
+  nativeCheckInputs = [ pkgs.git ];
+  commonArgs = {
+    cargoToml = ./Cargo.toml; cargoLock = ./Cargo.lock;
+    postUnpack = ''
+      cd "$sourceRoot/examples/sample"
+      sourceRoot="."
+    '';
+  };
+};
+serviceModule = import ../../nix/mk-service-module.nix {
+  inherit self;
+  optionName = "sample"; pname = "sample"; binary = "sample"; envPrefix = "SAMPLE";
+  subcommand = "serve"; defaultPort = 7979; description = "belay sample server";
+};
+# outputs: packages.default = tool.package, packages.skill = tool.skill,
+# checks = tool.checks, homeManagerModules.default = serviceModule
+```
+
+`tests/contract.rs`, each with a temporary database:
+
+| Case | Commands | Expected |
+|---|---|---|
+| Binary contract | `check_binary` with `ok = ["list"]`, `bad = ["--nope"]` | Passes |
+| Conflict | `put a one --base 0`, then `put a two --base 0` | Second: `assert_error(Conflict)`, exit 5, note unchanged |
+| Refusal | `--role agent seal a` | `assert_error(Refused)`, exit 4 |
+| Sealed | `--role human seal a`, then `put a three --base 1` | Exit 0, then `Refused` |
+| Role records | For each record with `human_only` or `agent_only`, run it with the other role (a table in the test; an unlisted record fails it) | `Refused` |
+| Timeout | `wait a --after 1 --timeout 1` after one `put` | `assert_status(TimedOut)`, exit 7, `timed_out` true |
+| Wake | `wait a --after 1`, then `put a two --base 1` | Exit 0, revision 2 |
+| Interrupt | `wait a --after 9`, SIGINT | Ends by signal 2 |
+| Server | `serve --port 0`, read its line; `status`; a second `serve`; `doctor`; SIGTERM | Address matches; second exits 1 `failure`; doctor shows `running` with version; first exits 0 and the socket is gone; `status` then `not_found` |
+| Doctor reads only | `doctor` on a missing database | Exit 0, `missing`, no file created |
+| Scope | `put` in a temporary git repository | `project_root` is its root |
+| Skill | `assert_prose_parses`; `--role agent skill` output holds `seal` and not `serve` | Passes |
+
+### 11. Repository documents
+
+Written last, from the built behavior. None may link to, copy from or name a private document.
+
+| File | Contents |
+|---|---|
+| `README.md` | What belay is; the crates and what each holds; the sample; how to build and check; link to the two documents below |
+| `LICENSE` | MIT, 2026 Jeffery Utter |
+| `AGENTS.md` | Build, test and check commands; crate layout and allowed dependencies; the logic, adapter and lint rules; releases |
+| `CLAUDE.md` | `@AGENTS.md` |
+| `release.toml` | `shared-version = true`, `publish = false`, `push = false`, `tag-name = "v{{version}}"`, `allow-branch = ["main"]` |
+| `docs/contract.md` | Exit table; error JSON and text; warnings; result status; role, author and session rules; format rules; text input rules; database path and opening; git scope; discovery protocol; skill file |
+| `docs/adopting.md` | Add crates by tag; `main` order; command logic and `Specs`; text types; `Report` and `Render`; copy the lint list; `mkTool`, `mkServiceModule`, `sample-current` is belay-only; workflows by commit hash and their secrets; `check_binary` and the conflict, refusal, timeout and role tests |
+| `docs/adr/0001-adopt-a-shared-library.md` | Context, decision, consequences and the main alternatives (written contract only; test suite and template; one repository; command registry), in new words |
+
+`.gitignore` is unchanged in step 2.
+
+## Step 3: publish, prove, tag
+
+Each line marked **[go-ahead]** is an outward or irreversible action. Ask the author at that moment, even if an earlier one was approved.
+
+### Remove the private documents (BEL-1, after step 2 is verified)
+
+Excluded from history: `docs/designs/`, `review-archive/`, `concepts_brief.md`, `design_draft.md` and any root file matching `*_report*.md`.
+
+```sh
+backup=~/belay-private/$(date +%F) && mkdir -p "$backup"
+cp -a docs/designs review-archive ./*_report*.md "$backup"/
+git bundle create "$backup/before-publish.bundle" --all
+# [go-ahead] rewrites every commit; commit links recorded in scree stop matching
+nix run nixpkgs#git-filter-repo -- --force --invert-paths \
+  --path docs/designs --path review-archive --path concepts_brief.md --path design_draft.md \
+  --path-regex '^[^/]*_report[^/]*\.md$'
+mkdir -p docs && cp -a "$backup/designs" docs/ && cp -a "$backup/review-archive" . && cp -a "$backup"/*_report*.md .
+echo '/docs/designs/' >> .gitignore
+git add .gitignore && git commit -m "Ignore the local design documents"
+```
+
+The rewrite was tried on a scratch clone of `15f2397`: ten commits remain, and the check below then passes. Afterwards the local `main` is the one canonical branch and becomes `origin/main`. The private documents live, ignored by git, in the same checkout, with the copy in `~/belay-private/`. They have no history from then on.
+
+### `scripts/check-public.sh`
+
+```bash
+#!/usr/bin/env bash
+set -euo pipefail
+allowed='^(\.envrc|\.gitignore|\.github/.+|Cargo\.(toml|lock)|flake\.(nix|lock)|README\.md|LICENSE|AGENTS\.md|CLAUDE\.md|release\.toml|crates/.+|examples/.+|nix/.+|scripts/.+|docs/contract\.md|docs/adopting\.md|docs/adr/.+)$'
+private='docs/designs|review-archive|belay-design|belay-phase|belay-plan|concepts_brief|design_draft|_report[A-Za-z0-9._-]*\.md|/home/jeffutter'
+fail=0
+paths=$(git -c core.quotePath=false log --all -m --no-renames --pretty=format: --name-only | sed '/^$/d' | sort -u)
+if bad=$(grep -Ev "$allowed" <<<"$paths"); then printf 'path not allowed:\n%s\n' "$bad"; fail=1; fi
+mapfile -t revs < <(git rev-list --all)
+if git grep -nIE "$private" "${revs[@]}" -- . ':(exclude).gitignore' ':(exclude)scripts/check-public.sh'; then fail=1; fi
+if git log --all --format=%B | grep -nE "$private"; then fail=1; fi
+exit $fail
+```
+
+It lists what is allowed, so a new private file fails it. It reads every commit of every ref, file contents and messages. A new public path means editing `allowed` on purpose. The script was run on the scratch clone: failure before the rewrite, success after.
+
+### Publish and prove
+
+| Order | Action | Commands | Expected |
+|---|---|---|---|
+| 1 (BEL-25) | Check, then publish | `scripts/check-public.sh`; read `git ls-files`; **[go-ahead]** `gh repo create jeffutter/belay --public --source . --remote origin`; run the check again; **[go-ahead]** `git push -u origin main`; **[go-ahead]** `gh secret set CACHIX_AUTH_TOKEN --repo jeffutter/belay` | Check exits 0; `gh repo view jeffutter/belay --json visibility` is `PUBLIC`; CI passes (rerun after the secret) |
+| 2 (BEL-26) | Pin the sample | With `R=$(git rev-parse origin/main)`: each `belay-*` line becomes `belay-<crate> = { git = "https://github.com/jeffutter/belay", rev = "<R>" }`; flake input `belay.url = "github:jeffutter/belay/<R>"`, `mkTool = belay.lib.mkTool`, the module from `belay.lib.mkServiceModule`, `src` a fileset of `./.`, and no `cargoToml`, `cargoLock` or `postUnpack`; `cargo generate-lockfile --manifest-path examples/sample/Cargo.toml`; `nix flake lock ./examples/sample`; commit; check-public; **[go-ahead]** `git push` | Both lock files name `R` |
+| 3 (BEL-26) | Prove | `nix build ./examples/sample`; `nix flake check ./examples/sample`; in a fresh clone with `CARGO_HOME` set to an empty directory, `cargo build --locked --manifest-path examples/sample/Cargo.toml`; `gh run watch` for CI and release proof | All pass; CI passes on Linux and macOS; the release proof uploads two archives and creates no release |
+| 4 (BEL-27) | Parity question | Ask the author which missing parity features have caused trouble | Recorded as a comment. It does not block |
+| 5 (BEL-27) | Tag | `scripts/check-public.sh`; **[go-ahead]** `git tag -a v0.1.0 -m "belay 0.1.0" && git push origin v0.1.0` | `git ls-remote --tags origin` shows `v0.1.0` |
+
+After step 3 the sample's flake and lock test the pinned revision. Current library code is still tested against the sample by `sample-current.sh` and `check-lints.sh` in CI, and current `mkTool` by the root `mk-tool` check.
+
+## Verification
+
+Run from the repository root with `SCREE_*`, `CAIRN_*`, `SAMPLE_*` and the agent markers unset where a tool binary runs.
+
+| Check | Command | Expected |
+|---|---|---|
+| Nix, library | `nix flake check` | Exit 0 |
+| Nix, sample | `nix flake check ./examples/sample` | Exit 0 |
+| Tests, library | `nix develop -c cargo nextest run` and `nix develop -c cargo test --doc` | All pass |
+| Tests, sample | `nix develop -c cargo nextest run --manifest-path examples/sample/Cargo.toml` | All pass |
+| Lints | `nix develop -c cargo clippy --all-targets -- -D warnings`, `nix develop -c scripts/check-lints.sh` | Exit 0; every entry made clippy fail |
+| Format | `nix develop -c cargo fmt --check`, also with the sample manifest | Exit 0 |
+| Current code | `nix develop -c scripts/sample-current.sh` and `--self-test` | Exit 0 both |
+| Core dependencies | `nix develop -c scripts/check-core-deps.sh` and `--self-test` | Exit 0 both |
+| Publish check | `scripts/check-public.sh --self-test`; after BEL-1, `scripts/check-public.sh` | Exit 0 |
+| Drop test | `nix develop -c cargo nextest run -p belay-cli --test inventory --test text`, then `nix develop -c scripts/check-inventory.sh SCREE_BIN CAIRN_BIN` | All pass; 0 mismatches |
+| Service unit | `systemd-analyze verify --user` on the sample's rendered unit, Linux | No refusal |
+| macOS | `nix flake check` and `nix flake check ./examples/sample` on the Mac, before publishing; the CI matrix after | Exit 0 |
+
+Phase 1 is done when step 1 passed before step 2 started (BEL-10), every row passes on Linux and macOS, and the sample builds from the git dependency.
+
+## Coverage
+
+### "Open before step 2"
+
+| # | Bullet | Answered in |
+|---|---|---|
+| 1 | Core, CLI, SQLite, discovery and skill interfaces, exit table text, warnings, signals, `run_async` | Parts 1, 3, 4, 6, 7; decisions 12, 13 |
+| 2 | Sample commands, schema, conflict, refusal, timeout, source root in Nix, CI job | Part 10 |
+| 3 | Database file name, no `HOME`, read-only opening, migration lock timeout | Part 4; decisions 15, 16 |
+| 4 | Discovery bind step, lock file and mode, second-claim message | Part 6 |
+| 5 | Skill layout, header spacing, slots, unreadable files | Part 7; decision 17 |
+| 6 | `mkTool` defaults and mod packages; service restart delay, `PATH`, `ExecStart`, assertion | Part 9; decision 20 |
+| 7 | Root flake outputs and checks, step 2 dependencies, workflow inputs, documents | Parts 9 and 11, the part tables; decision 14 |
+| 8 | File list per crate with test cases and results | Parts 1 to 11 |
+| 9 | A format check that can fail; packaging check expectations | Part 8; part 9 check tables; decision 21 |
+| 10 | Publishing commands, excluded paths, check before the first push | Step 3 |
+| 11 | Sample use of discovery, async, `mkTool`, workflows; testing after the git pin | Part 10; step 3 note; decision 24 |
+| 12 | A check for lint list drift | `lints` check in part 9; decision 18 |
+
+### Review findings
+
+| Id | Subject | Answered in |
+|---|---|---|
+| IR-B5 | Missing types, warnings, signals, exit strings | Parts 1 and 3 |
+| IR-B6 | Sample definition | Part 10 |
+| IR-B7 | SQLite errors, file name, read-only, lock timeout | Part 4 |
+| IR-B8 | Skill types, layout, slots, check output | Part 7 |
+| IR-M1 | Root outputs, checks, source filter | Part 9, root flake |
+| IR-M2 | Sample flake cannot see `../../crates` | Part 10: it can as a git subdirectory flake (checked), not as `path:` |
+| IR-M3 | Service restart delay, `PATH`, `ExecStart`, assertion | Part 9, service generator |
+| IR-M5 | Dependency versions and features | Step 2 preamble and each `Cargo.toml` row |
+| IR-M6 | Discovery types, bind timing, second claim | Part 6 |
+| IR-M7 | Test cases and results; function registered by `setup` | Each part; part 4 |
+| IR-M8 | Workflows, documents, sample CI | Parts 9, 10, 11 |
+| IR-M10 | Publication procedure, branch, check | Step 3 |
+| CD-8 | No `HOME`; read-only opening | Part 4; decision 15 |
+| CD-9 | Bind separate from answering; lock | Part 6 |
+| CD-10 | Servers and `run_async` | Decision 12; part 3 |
+| CD-12 | Restart delay and `PATH` tails | Part 9 |
+| CD-13 | `mkTool` build settings and mods | Part 9 |
+| CD-14 | Skill header and unreadable files | Part 7; decision 17 |
+| CD-15 | Sample source root, CI job, `env-command` | Parts 9 and 10 |
+| CD-16 | File entries for git, discovery, test, manifests | Parts 5, 6, 8 |
+| CD-19 | Marker check cannot fail on pipes | Part 8, pseudo-terminal and control runs |
+| ST-9 | Crate sections without files | Parts 5, 6, 8 |
+| ST-10 | Commands for conflict, refusal, timeout | Part 10 test table |
+| ST-14 | Expected format results, mod checks, restart setting | Parts 8 and 9 |
+
+### Left over from step 1 and the zoom-out review
+
+| Item | State |
+|---|---|
+| Zoom-out N1, N4, N6, N7 | Closed by the current phase 1 plan, the design's Migration table and step 1's code |
+| N2 | Revisions are updated. cairn's newer-database refusal is still missing in v0.3.0; it is Phase 0 work and decision 6 keeps it from blocking this phase |
+| N3 | Closed by decision 13. The cairn Migration row exists |
+| N5 | Step 3: allow list, canonical branch, where the documents live |
+| N8 | Phase 2 owns the `foreign_key_check` run (design edit on approval). Error text and repair path in part 4 |
+| N9 | "Done" is stated once, under Verification |
+| Phase 1 plan status "last step 1 fixes not re-reviewed" | Nothing remains: those fixes cover step 1 code, which was built and passed the drop test (BEL-10) |
+| scree v0.7.0's Linux unit is refused by systemd | Found while planning. This phase does not change scree. Draft ticket BEL-32 tracks it. The generator does not copy the fault |
+
+## Risks
+
+| Risk | Mitigation |
+|---|---|
+| A pseudo-terminal is not available in a Nix build, on Linux or macOS | Part 8 finds it first. If so, stop and report; do not weaken the check to pipes |
+| crane's subdirectory form fails for `fmt` or on macOS | Part 10 and BEL-24 run it. The form was checked on Linux without `fmt` |
+| The private documents are lost during the rewrite | Copy and bundle first; BEL-1 checks the copy |
+| Publishing exposes a private file | Allow-list check over every commit before each push, and the author's go-ahead |
