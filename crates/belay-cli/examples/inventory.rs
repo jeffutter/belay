@@ -6,6 +6,8 @@ use std::process::ExitCode;
 
 use clap::error::ErrorKind;
 
+#[path = "../tests/inventory/cairn.rs"]
+mod cairn;
 #[path = "../tests/inventory/scree.rs"]
 mod scree;
 
@@ -13,8 +15,9 @@ fn main() -> ExitCode {
     let mut args = env::args_os().skip(1);
     let command = match args.next() {
         Some(tool) if tool == "scree" => scree::command(),
+        Some(tool) if tool == "cairn" => cairn::command(),
         _ => {
-            eprintln!("usage: inventory <tool> [ARGS...], where <tool> is scree");
+            eprintln!("usage: inventory <tool> [ARGS...], where <tool> is scree or cairn");
             return ExitCode::from(2);
         }
     };

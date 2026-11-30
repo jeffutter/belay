@@ -5,6 +5,7 @@
 //! differs from the pinned tool, `differs` names the allowed difference. No
 //! environment variable of the caller reaches a parse.
 
+mod cairn;
 mod scree;
 
 use std::collections::BTreeSet;
@@ -13,7 +14,7 @@ use std::io::Cursor;
 use std::iter;
 use std::path::{Path, PathBuf};
 
-use belay_cli::{Input, TextError};
+use belay_cli::{Input, MIB, Source, TextError};
 use belay_core::{CommandSpec, Role, RolesAllowed};
 use clap::builder::Resettable;
 use clap::error::ErrorKind;
@@ -31,12 +32,20 @@ struct Tool {
     typed: fn(&ArgMatches) -> Result<(), clap::Error>,
 }
 
-const TOOLS: &[Tool] = &[Tool {
-    name: "scree",
-    command: scree::command,
-    specs: scree::specs,
-    typed: |matches| scree::Cli::from_arg_matches(matches).map(drop),
-}];
+const TOOLS: &[Tool] = &[
+    Tool {
+        name: "scree",
+        command: scree::command,
+        specs: scree::specs,
+        typed: |matches| scree::Cli::from_arg_matches(matches).map(drop),
+    },
+    Tool {
+        name: "cairn",
+        command: cairn::command,
+        specs: cairn::specs,
+        typed: |matches| cairn::Cli::from_arg_matches(matches).map(drop),
+    },
+];
 
 fn tool(name: &str) -> &'static Tool {
     TOOLS
@@ -307,10 +316,23 @@ const SCREE_RECORDS: &[(&str, &str)] = &[
     ("skill", "local dir hidden"),
 ];
 
-#[test]
-fn scree_records_are_the_plan_table() {
+/// The cairn record table of the phase 1 plan, as [`SCREE_RECORDS`].
+const CAIRN_RECORDS: &[(&str, &str)] = &[
+    ("view, status, outline, embeds", "reads"),
+    ("list, comment list", "reads dir"),
+    ("get, submit, edit", "writes dir"),
+    (
+        "comment add, comment resolve, comment reopen, delete",
+        "writes",
+    ),
+    ("serve", "local hidden"),
+    ("skill", "local dir hidden"),
+];
+
+/// Compares records with a table of the plan. No command is offered over MCP.
+fn assert_records(specs: Vec<CommandSpec>, table: &[(&str, &str)], count: usize) {
     let mut expected = Vec::new();
-    for (commands, keys) in SCREE_RECORDS {
+    for (commands, keys) in table {
         let keys: Vec<_> = keys.split(' ').collect();
         let has = |key| keys.contains(&key);
         for command in commands.split(", ") {
@@ -329,7 +351,7 @@ fn scree_records_are_the_plan_table() {
             ));
         }
     }
-    let mut actual: Vec<_> = scree::specs()
+    let mut actual: Vec<_> = specs
         .into_iter()
         .map(|spec| {
             (
@@ -345,8 +367,18 @@ fn scree_records_are_the_plan_table() {
         .collect();
     expected.sort_by(|a, b| a.0.cmp(&b.0));
     actual.sort_by(|a, b| a.0.cmp(&b.0));
-    assert_eq!(actual.len(), 42);
+    assert_eq!(actual.len(), count);
     assert_eq!(actual, expected);
+}
+
+#[test]
+fn scree_records_are_the_plan_table() {
+    assert_records(scree::specs(), SCREE_RECORDS, 42);
+}
+
+#[test]
+fn cairn_records_are_the_plan_table() {
+    assert_records(cairn::specs(), CAIRN_RECORDS, 15);
 }
 
 // The parsed values of hyphen-leading, `-` and repeated arguments.
@@ -604,4 +636,175 @@ fn shared_flags_give_their_values_at_either_level() {
         assert_eq!(identity.author.as_deref(), Some("me"));
         assert_eq!(identity.session.as_deref(), Some("s1"));
     }
+}
+
+fn cairn_cli<S: AsRef<str>>(argv: &[S]) -> cairn::Cli {
+    let matches = parse(tool("cairn"), argv).unwrap_or_else(|error| panic!("{error}"));
+    cairn::Cli::from_arg_matches(&matches).unwrap()
+}
+
+/// Resolves the body of the `comment add` line that ends with `tail`.
+fn cairn_body(tail: &[&str]) -> Result<String, TextError> {
+    let argv = [&["comment", "add", "X"][..], tail].concat();
+    match cairn_cli(&argv).command {
+        cairn::Command::Comment {
+            action: cairn::CommentAction::Add { body, .. },
+        } => body.resolve(&mut piped()),
+        other => panic!("{other:?}"),
+    }
+}
+
+#[test]
+fn cairn_comment_body_forms_give_their_values() {
+    for value in ["inline", "-x", "-x y", "--unknown", ""] {
+        assert_eq!(cairn_body(&[value]).unwrap(), value);
+    }
+    for value in ["-x", "--json"] {
+        assert_eq!(cairn_body(&["--", value]).unwrap(), value);
+    }
+    assert_eq!(cairn_body(&["-"]).unwrap(), PIPED);
+    let path = file("cairn-body.txt", "from a file\n");
+    assert_eq!(cairn_body(&["--body-file", &path]).unwrap(), "from a file");
+    assert_eq!(cairn_body(&["--body-file", "-"]).unwrap(), PIPED);
+    let error = cairn_body(&["--body-file", "-no-such-file"]).unwrap_err();
+    assert!(
+        matches!(&error, TextError::Io(source) if source.to_string().starts_with("-no-such-file: ")),
+        "{error:?}"
+    );
+}
+
+#[test]
+fn cairn_comment_body_is_limited_to_64_kib() {
+    for (length, fits) in [(64 * 1024, true), (64 * 1024 + 1, false)] {
+        let text = "a".repeat(length);
+        let path = file(&format!("cairn-body-{length}.txt"), &text);
+        for tail in [&[text.as_str()][..], &["--body-file", &path]] {
+            match cairn_body(tail) {
+                Ok(body) => assert!(fits && body == text, "{length}"),
+                Err(error) => assert!(
+                    !fits && matches!(error, TextError::TooLong),
+                    "{length}: {error:?}"
+                ),
+            }
+        }
+    }
+}
+
+#[test]
+fn cairn_paths_give_their_source() {
+    for base in [&["submit"][..], &["edit", "X"]] {
+        let source = |tail: &[&str]| {
+            let path = match cairn_cli(&[base, tail].concat()).command {
+                cairn::Command::Submit { path, .. } | cairn::Command::Edit { path, .. } => path,
+                other => panic!("{other:?}"),
+            };
+            path.resolve(&mut piped(), 100 * MIB).unwrap()
+        };
+        assert_eq!(source(&["doc.md"]), Source::Path("doc.md".into()));
+        assert_eq!(source(&["--", "-x"]), Source::Path("-x".into()));
+        // The bytes are unchanged, the trailing newline included.
+        assert_eq!(
+            source(&["-"]),
+            Source::Stdin(format!("{PIPED}\n").into_bytes())
+        );
+    }
+}
+
+#[test]
+fn cairn_repeated_and_hyphen_values_are_parsed_as_given() {
+    let cairn::Command::Edit {
+        id,
+        base,
+        addresses,
+        ..
+    } = cairn_cli(&[
+        "edit",
+        "X",
+        "f",
+        "--base=-1",
+        "--addresses",
+        "3,1",
+        "--addresses",
+        "2",
+        "--addresses=-1",
+    ])
+    .command
+    else {
+        panic!("not edit");
+    };
+    assert_eq!(
+        (id.as_str(), base, addresses),
+        ("X", Some(-1), vec![3, 1, 2, -1])
+    );
+
+    let cairn::Command::Delete { ids, yes } = cairn_cli(&["delete", "b", "a", "b"]).command else {
+        panic!("not delete");
+    };
+    assert_eq!(ids, ["b", "a", "b"]);
+    assert!(!yes);
+
+    for (thread, expected) in [("-1", -1), ("3", 3)] {
+        for action in ["resolve", "reopen"] {
+            match cairn_cli(&["comment", action, "--", thread]).command {
+                cairn::Command::Comment {
+                    action:
+                        cairn::CommentAction::Resolve { thread_id }
+                        | cairn::CommentAction::Reopen { thread_id },
+                } => assert_eq!(thread_id, expected, "{action}"),
+                other => panic!("{other:?}"),
+            }
+        }
+    }
+
+    for (given, expected) in [("3", (3, 3)), ("2-5", (2, 5))] {
+        let argv = ["comment", "add", "X", "text", "--lines", given];
+        let cairn::Command::Comment {
+            action: cairn::CommentAction::Add { lines, .. },
+        } = cairn_cli(&argv).command
+        else {
+            panic!("not comment add");
+        };
+        assert_eq!(lines, Some(expected), "{given}");
+    }
+
+    let cairn::Command::Get { target, .. } = cairn_cli(&["get", "-"]).command else {
+        panic!("not get");
+    };
+    assert_eq!(target, "-");
+}
+
+#[test]
+fn cairn_shared_flags_give_their_values_at_either_level() {
+    let flags = [
+        "--db",
+        "x.db",
+        "--project",
+        "none",
+        "--role",
+        "reviewer",
+        "--author",
+        "me",
+        "--session",
+        "s1",
+        "--json",
+    ];
+    let status = ["status"];
+    for argv in [
+        [&flags[..], &status].concat(),
+        [&status[..], &flags].concat(),
+    ] {
+        let cli = cairn_cli(&argv);
+        let globals = cli.global.values();
+        assert_eq!(globals.db, Some(PathBuf::from("x.db")));
+        // An ordinary value here: the tool reads it as "no detection".
+        assert_eq!(cli.project.as_deref(), Some("none"));
+        assert!(globals.json && !globals.text);
+        let identity = globals.identity.unwrap();
+        assert_eq!(identity.role, Some(Role::Human));
+        assert_eq!(identity.author.as_deref(), Some("me"));
+        assert_eq!(identity.session.as_deref(), Some("s1"));
+    }
+    // Without `--role` there is no default.
+    let identity = cairn_cli(&status).global.values().identity.unwrap();
+    assert_eq!(identity.role, None);
 }
