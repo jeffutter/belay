@@ -1,0 +1,19 @@
+[package]
+name = "belay-macros"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+
+[lib]
+proc-macro = true
+
+[dependencies]
+proc-macro2.workspace = true
+quote.workspace = true
+syn.workspace = true
+
+[dev-dependencies]
+belay-core.workspace = true
+clap.workspace = true
+trybuild.workspace = true

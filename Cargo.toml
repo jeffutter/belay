@@ -1,0 +1,25 @@
+[workspace]
+resolver = "3"
+members = [
+    "crates/belay-core",
+    "crates/belay-macros",
+    "crates/belay-cli",
+]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.89"
+license = "MIT"
+
+[workspace.dependencies]
+belay-core = { path = "crates/belay-core" }
+belay-macros = { path = "crates/belay-macros" }
+clap = "4.6"
+proc-macro2 = "1"
+quote = "1"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+syn = "2"
+thiserror = "2"
+trybuild = "1"

@@ -1,0 +1,6 @@
+target/
+result
+/*_report*.md
+/concepts_brief.md
+/design_draft.md
+/review-archive/
