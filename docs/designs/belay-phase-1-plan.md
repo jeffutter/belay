@@ -32,7 +32,7 @@ The design's "Alternatives Considered" applies. The risks specific to this phase
 | 2 | What do `list`, `graph`, `streams`, `next` and `decisions` record, since they sweep closed worktrees? | `writes`, so a later MCP adapter does not treat them as read-only. Decided 2026-11-30 | `reads`, which hides the write. A third value, which changes the design's fields. Moving the sweep, which changes scree | Step 1 |
 | 3 | May crates use dependencies outside the design's crate table? | `belay-skill` uses `sha2` for the body hash, `belay-cli` uses `signal-hook` to end by the interrupt signal, and `belay-discovery` uses `serde` and `serde_json` for replies. Decided 2026-11-30 | Writing these by hand | Step 2 |
 | 4 | How are empty variables handled when `clap` rejects some of them? | belay-core reads shared variables itself. An `unsafe` call, first in `main` before any thread starts, removes empty `<APP>_*` variables. `CAIRN_PROJECT=""` then detects a project where today it disables detection, so the change is added to the Migration table in the design. `CAIRN_PROJECT=none` disables detection. Decided 2026-11-30 | Reading tool variables from `Env`, which loses `clap`'s help and validation | Step 1 |
-| 5 | What becomes public? | Code and public documents only. `docs/designs/`, the review reports and the review drafts stay in this folder, ignored by git. Before the first code commit, start a new history without them. Decided 2026-11-30 | Push `main` as is. A private repository or a local branch for the documents | Step 1 |
+| 5 | What becomes public? | Code and public documents only. `docs/designs/`, the review reports and the review drafts stay in this folder, ignored by git. Remove them from history at the end, before publishing (step 3). Nothing before step 3 waits for this. Decided 2026-11-30 | Push `main` as is. A private repository or a local branch for the documents | Step 3 |
 | 6 | May this phase start before Phase 0 is done? | Yes, every step. Phase 0 must be done before any port. Phase 1 code does not open the real databases. This departs from the design's phase order. Decided 2026-11-30 | Wait for Phase 0 before step 1, or before step 2 | Step 1 |
 | 7 | Which revisions does step 1 cover? | scree v0.7.0 and cairn v0.3.0, as in the tables. Decided 2026-11-30 | Stay on the older revisions, against the design's "current" | Step 1 |
 | 8 | May exactly one of `reads`, `writes` and `local` be required? The design lists writing and local as separate fields | Yes. Decided 2026-11-30 | Independent flags | Step 1 |
@@ -61,19 +61,11 @@ The source of `rusqlite_migration` indicates that it supports the foreign key ch
 
 This step is the drop test. Stop for a decision if it fails.
 
-### Before the first commit
-
-Decision 5 keeps the documents out of the history that will be published. This rewrites `main`, so it needs your go-ahead when run.
-
-1. Copy `docs/designs/`, `review-archive/` and the root reports and drafts to a folder outside the repository.
-2. Create `.gitignore` with `/docs/designs/`, `/review-archive/`, `/*_report*.md`, `/concepts_brief.md`, `/design_draft.md`, `target/` and `result`.
-3. Run `git checkout --orphan clean`, then `git rm -r --cached .`, which leaves the files on disk. Add `.gitignore`, commit, and run `git branch -M main`. Do not use `git switch --orphan`, which removes tracked files from disk.
-4. Check that `git log main --name-only` lists no ignored path and that the documents are still on disk.
-
 ### Files
 
 | File | Change |
 |---|---|
+| `.gitignore` | Create. `target/`, `result`, `/*_report*.md`, `/concepts_brief.md`, `/design_draft.md`, `/review-archive/` |
 | `Cargo.toml`, `Cargo.lock`, `flake.nix`, `flake.lock`, `.envrc` | Create. Workspace of `belay-core`, `belay-macros`, `belay-cli` (others join in step 2), edition 2024, `rust-version = "1.89"`, version `0.1.0`, MIT. Dev shell with stable Rust, nextest, clippy, rustfmt and `jq` |
 | `crates/belay-core/Cargo.toml`, `src/lib.rs`, `src/spec.rs`, `src/error.rs`, `src/identity.rs` | Create. Command records. `error.rs` is defined under "Records". `identity.rs` holds only `ToolInfo`, `Role` and `IdentityFlags`. Step 2 adds resolution |
 | Dependencies | `belay-core`: `belay-macros`, `serde` 1 (`derive`), `serde_json` 1, `thiserror` 2. `belay-macros`: `syn` 2, `quote` 1, `proc-macro2` 1, and for tests `trybuild` 1, `belay-core`, `clap` 4.6. `belay-cli`: `belay-core`, `clap` 4.6 (`derive`, `env`), `thiserror` 2, and for tests `serde`, `serde_json` |
@@ -407,6 +399,12 @@ pub fn assert_status(out: &std::process::Output, status: Status);
 ## Step 3: publish, prove, tag
 
 Each outward action needs your go-ahead at the time.
+
+Before item 1, remove the documents from history. This rewrites every commit, so it needs your go-ahead, and commit links recorded in scree stop matching.
+
+* Copy `docs/designs/`, `review-archive/` and the root reports and drafts to a folder outside the repository.
+* Run `nix run nixpkgs#git-filter-repo -- --force --invert-paths --path docs/designs --path review-archive --path concepts_brief.md --path design_draft.md --path-regex '^[^/]*_report[^/]*\.md$'`. It also removes the tracked files from disk.
+* Copy the files back, add `/docs/designs/` to `.gitignore`, and commit.
 
 1. Check that no commit holds a file that decision 5 excludes and that no public file links to one. Then create `jeffutter/belay` on GitHub, public, and push `main`.
 2. In a second commit, point the sample at the pushed revision by git URL and update its lock files.
