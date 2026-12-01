@@ -1,11 +1,28 @@
-//! Command records, errors and identity types shared by belay crates.
+//! Command records, errors, identity, output format and result types shared by
+//! belay crates. Nothing here reads from the process; callers pass an [`Env`].
 
+mod diagnostics;
 mod error;
+mod exit;
+mod format;
 mod identity;
+mod progress;
+mod render;
+mod report;
 mod spec;
 
+pub use diagnostics::{
+    DatabaseReport, Diagnostics, FormatReport, RoleReport, ScopeReport, ServerReport,
+};
 pub use error::{Categorize, Category, ErrorBody};
-pub use identity::{IdentityFlags, Role, ToolInfo};
+pub use exit::{EXIT_TABLE, ExitRow};
+pub use format::{Format, FormatReason, ResolveError, decide};
+pub use identity::{
+    AGENT_MARKERS, Caller, Env, IdentityFlags, Role, RoleReason, ToolInfo, resolve,
+};
+pub use progress::{NoProgress, Progress};
+pub use render::{Render, Style};
+pub use report::{Report, Status, Warning};
 pub use spec::{CommandSpec, RolesAllowed, Specs};
 
 // The derive for the [`Specs`] trait; derive and trait share the name.
