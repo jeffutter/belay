@@ -248,7 +248,7 @@ enum Command {
 `belay-git` runs `git` and returns no scope, a root checkout or a linked worktree.
 
 * A submodule is its own project.
-* A bare repository has no scope.
+* A bare repository has no scope, and without `core.worktree` neither do its linked worktrees, with one exception: a linked worktree of a bare repository at `<dir>/.git` is a linked worktree with root `<dir>`. `<dir>` and the bare directory have no scope.
 * With a separate git directory, the main checkout is a root checkout. A linked worktree finds that root through `core.worktree`. Current git does not set the key, and without it the linked worktree has no scope. Tests cover both cases.
 * Paths are stored in canonical form. cairn does not canonicalize detected paths today, so stored rows need checking.
 * What `--project` means stays with each tool. `--project none` replaces cairn's empty value.

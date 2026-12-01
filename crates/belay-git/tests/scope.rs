@@ -209,6 +209,23 @@ fn a_bare_repository_and_its_worktree_have_no_scope() {
 }
 
 #[test]
+fn a_worktree_of_a_bare_dot_git_repository_names_its_parent() {
+    if ran_isolated("a_worktree_of_a_bare_dot_git_repository_names_its_parent") {
+        return;
+    }
+    let (_temp, base) = sandbox();
+    repository(&base, "main");
+    git(&base, &["clone", "--bare", "main", "dir/.git"]);
+    let dir = base.join("dir");
+    let bare = dir.join(".git");
+    let other = dir.join("linked");
+    linked(&bare, &other);
+    assert_eq!(scope(&other), worktree(&dir, &other));
+    assert_eq!(scope(&dir), Scope::None);
+    assert_eq!(scope(&bare), Scope::None);
+}
+
+#[test]
 fn a_separate_git_directory_leaves_the_main_checkout_a_checkout() {
     if ran_isolated("a_separate_git_directory_leaves_the_main_checkout_a_checkout") {
         return;

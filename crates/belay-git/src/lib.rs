@@ -19,7 +19,8 @@ pub enum Scope {
     None,
     /// The root checkout of a repository.
     Checkout { root: PathBuf },
-    /// A linked worktree; `root` is the repository's root checkout.
+    /// A linked worktree; `root` is the repository's root checkout, or the
+    /// parent of a bare repository at `<dir>/.git` (see [`detect`]).
     Worktree { root: PathBuf, worktree: PathBuf },
 }
 
@@ -71,10 +72,16 @@ impl Categorize for Error {
 /// The scope of `dir`. A submodule is its own project.
 ///
 /// `Ok(Scope::None)` means git ran and there is no root checkout to name: git
-/// exited non-zero (outside a repository, inside a git directory, or any other
-/// refusal), the repository is bare, or `dir` is in a linked worktree whose
-/// root checkout git does not record (a separate git directory without
-/// `core.worktree`).
+/// exited non-zero (outside a repository or any other refusal), `dir` is inside
+/// a git directory or a bare repository, or `dir` is in a linked worktree whose
+/// root checkout git does not record: the shared git directory is not named
+/// `.git` and `core.worktree` is not set, as with a separate git directory or a
+/// bare repository under another name.
+///
+/// The exception for bare repositories: a linked worktree of one at
+/// `<dir>/.git` is a [`Scope::Worktree`] with root `<dir>`, although nothing is
+/// checked out there. `<dir>` itself and the bare directory give
+/// [`Scope::None`].
 ///
 /// An error means the answer is unknown: git could not be started (it is not
 /// installed, or `dir` is missing), or a path it reported cannot be made
