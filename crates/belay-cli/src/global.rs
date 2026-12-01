@@ -11,6 +11,7 @@ use std::path::PathBuf;
 
 use belay_core::{IdentityFlags, Role};
 use clap::builder::{PossibleValuesParser, TypedValueParser};
+use clap::parser::ValueSource;
 use clap::{
     Arg, ArgAction, ArgMatches, Args, Command, FromArgMatches, error::ErrorKind, value_parser,
 };
@@ -21,7 +22,10 @@ pub(crate) const SHARED_FLAGS: [&str; 6] = ["db", "json", "text", "role", "autho
 /// The value of `--role` for the agent side.
 const AGENT: &str = "agent";
 
-/// The values of the shared flags.
+/// The values of the shared flags, as typed on the command line. A value that
+/// only an environment variable supplies is absent: belay reads the variables
+/// from the [`Env`](belay_core::Env) it is given, which also tells it which
+/// source won.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Globals {
     pub db: Option<PathBuf>,
@@ -49,6 +53,7 @@ pub struct SharedArgs<T: GlobalFlags> {
 }
 
 impl<T: GlobalFlags> SharedArgs<T> {
+    /// The flags the command line gave, at any command level.
     pub fn values(&self) -> Globals {
         self.values.clone()
     }
@@ -150,6 +155,16 @@ fn augment<T: GlobalFlags>(command: Command) -> Command {
         ))
 }
 
+/// The value of the flag `id` if the command line gave it. `id` must be
+/// defined.
+fn typed<V: Clone + Send + Sync + 'static>(matches: &ArgMatches, id: &str) -> Option<V> {
+    // A value typed at any level outranks the variable at every level.
+    if matches.value_source(id) != Some(ValueSource::CommandLine) {
+        return None;
+    }
+    matches.get_one::<V>(id).cloned()
+}
+
 /// Reads the flags from the matches of one command level, after `clap` has
 /// copied the global ones to it.
 fn read<T: GlobalFlags>(matches: &ArgMatches) -> Result<Globals, clap::Error> {
@@ -165,12 +180,12 @@ fn read<T: GlobalFlags>(matches: &ArgMatches) -> Result<Globals, clap::Error> {
     }
     // `clap` panics on a read of an id that was never defined.
     let identity = T::HUMAN_ROLE.map(|_| IdentityFlags {
-        role: matches.get_one::<Role>("role").copied(),
-        author: matches.get_one::<String>("author").cloned(),
-        session: matches.get_one::<String>("session").cloned(),
+        role: typed(matches, "role"),
+        author: typed(matches, "author"),
+        session: typed(matches, "session"),
     });
     Ok(Globals {
-        db: matches.get_one::<PathBuf>("db").cloned(),
+        db: typed(matches, "db"),
         json,
         text,
         identity,

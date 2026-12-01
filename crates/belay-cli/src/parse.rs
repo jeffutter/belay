@@ -1,0 +1,209 @@
+//! From the process to a parsed command: the argument and environment sources,
+//! and [`Cli`], which holds what one call settled before its command runs.
+
+use std::cell::RefCell;
+use std::ffi::OsString;
+use std::io::{self, IsTerminal, Write};
+use std::path::PathBuf;
+use std::process::ExitCode;
+
+use belay_core::{
+    Caller, Category, Env, ErrorBody, Format, FormatReason, ResolveError, Style, ToolInfo, decide,
+    resolve,
+};
+use clap::error::ErrorKind;
+
+use crate::output::{deliver, print_error};
+use crate::{CliError, Globals};
+
+/// The root `clap` command of a tool.
+pub trait Parsed: clap::Parser {
+    /// The shared flags, from
+    /// [`SharedArgs::values`](crate::SharedArgs::values).
+    fn globals(&self) -> Globals;
+}
+
+/// One call of a tool: its flags, its caller, and where and how it writes.
+pub struct Cli {
+    tool: &'static ToolInfo,
+    env: Env,
+    globals: Globals,
+    format: (Format, FormatReason),
+    caller: Option<Caller>,
+    /// The format of what goes to standard error.
+    pub(crate) error_format: Format,
+    pub(crate) out: RefCell<Box<dyn Write>>,
+    pub(crate) err: RefCell<Box<dyn Write>>,
+}
+
+impl Cli {
+    /// Parses `args`, whose first item is the program name, into the tool's root
+    /// command `A`, and settles the output format and the caller.
+    ///
+    /// `clap` reads the process environment itself, while the identity and the
+    /// format come from `env`. A tool passes [`args_from_process`] and
+    /// [`env_from_process`] so that the two agree.
+    ///
+    /// # Errors
+    ///
+    /// The status to end the process with, when there is no command to run. What
+    /// the caller needs to know has been written: help or the version, or why
+    /// the call is wrong.
+    pub fn parse<A: Parsed>(
+        tool: &'static ToolInfo,
+        args: Vec<OsString>,
+        env: Env,
+    ) -> Result<(Cli, A), ExitCode> {
+        // The format of a failure to parse or to resolve, read from the raw
+        // arguments because there may be no parsed ones.
+        let flag = |name: &str| {
+            args.iter()
+                .take_while(|arg| *arg != "--")
+                .any(|arg| arg == name)
+        };
+        let early = decide(flag("--json"), flag("--text"), tool, &env, env.stderr_tty)
+            .map_or(Format::Json, |(format, _)| format);
+
+        let parsed = A::try_parse_from(args).map_err(|error| reject(&error, early))?;
+        let globals = parsed.globals();
+        let settle = || -> Result<_, ResolveError> {
+            let decide = |is_tty| decide(globals.json, globals.text, tool, &env, is_tty);
+            let format = decide(env.stdout_tty)?;
+            let (error_format, _) = decide(env.stderr_tty)?;
+            let flags = globals.identity.clone().unwrap_or_default();
+            let caller = resolve(tool, &flags, &env, true)?;
+            Ok((format, error_format, caller))
+        };
+        let (format, error_format, caller) = settle().map_err(|error| {
+            print_error(&mut io::stderr(), early, &ErrorBody::new(&error));
+            ExitCode::from(Category::Usage.exit())
+        })?;
+
+        let cli = Cli {
+            tool,
+            env,
+            globals,
+            format,
+            caller,
+            error_format,
+            out: RefCell::new(Box::new(io::stdout())),
+            err: RefCell::new(Box::new(io::stderr())),
+        };
+        Ok((cli, parsed))
+    }
+
+    pub fn tool(&self) -> &'static ToolInfo {
+        self.tool
+    }
+
+    pub fn env(&self) -> &Env {
+        &self.env
+    }
+
+    pub fn globals(&self) -> &Globals {
+        &self.globals
+    }
+
+    /// The format of results, and why it was chosen.
+    pub fn format(&self) -> (Format, FormatReason) {
+        self.format
+    }
+
+    /// How text results may be decorated: in colour on a terminal, unless
+    /// `NO_COLOR` is set.
+    pub fn style(&self) -> Style {
+        Style {
+            color: self.env.stdout_tty && self.env.get_os("NO_COLOR").is_none(),
+        }
+    }
+
+    /// Who is calling. `None` for a tool without a human role.
+    pub fn caller(&self) -> Option<&Caller> {
+        self.caller.as_ref()
+    }
+
+    /// The directory the process runs in.
+    ///
+    /// # Errors
+    ///
+    /// [`CliError::Cwd`] when the system cannot name it, for example because it
+    /// was removed.
+    pub fn cwd(&self) -> Result<PathBuf, CliError> {
+        std::env::current_dir().map_err(CliError::Cwd)
+    }
+}
+
+/// Writes what `clap` has to say instead of a parsed command, and returns the
+/// status to end with.
+fn reject(error: &clap::Error, format: Format) -> ExitCode {
+    let kind = error.kind();
+    if matches!(kind, ErrorKind::DisplayHelp | ErrorKind::DisplayVersion) {
+        // `clap` prints these itself, to keep its colour on a terminal. It does
+        // not flush.
+        let printed = error.print().and_then(|()| io::stdout().flush());
+        return match deliver(printed) {
+            Ok(()) => ExitCode::SUCCESS,
+            Err(failure) => {
+                print_error(&mut io::stderr(), format, &ErrorBody::new(&failure));
+                ExitCode::from(Category::Storage.exit())
+            }
+        };
+    }
+
+    let rendered = error.render().to_string();
+    // A command group without its subcommand: the message is the group's help,
+    // which in text form stands alone.
+    if kind == ErrorKind::DisplayHelpOnMissingArgumentOrSubcommand && format == Format::Text {
+        // There is nowhere to report a failure to write to standard error.
+        let _ = io::stderr().write_all(rendered.as_bytes());
+    } else {
+        let message = rendered.strip_prefix("error: ").unwrap_or(&rendered);
+        let body = ErrorBody {
+            code: Category::Usage.code(),
+            message: message.trim_end_matches('\n').to_owned(),
+        };
+        print_error(&mut io::stderr(), format, &body);
+    }
+    ExitCode::from(Category::Usage.exit())
+}
+
+/// The arguments of this process, the program name first.
+pub fn args_from_process() -> Vec<OsString> {
+    std::env::args_os().collect()
+}
+
+/// The environment of this process. Every value is kept as the system holds it;
+/// a variable whose name is not UTF-8 is left out.
+pub fn env_from_process() -> Env {
+    Env {
+        vars: std::env::vars_os()
+            .filter_map(|(name, value)| Some((name.into_string().ok()?, value)))
+            .collect(),
+        stdin_tty: io::stdin().is_terminal(),
+        stdout_tty: io::stdout().is_terminal(),
+        stderr_tty: io::stderr().is_terminal(),
+    }
+}
+
+/// Removes every empty variable named `<prefix>_*` from this process, so that
+/// an empty variable counts as unset to `clap`, which reads the environment
+/// itself and rejects an empty value for some arguments.
+///
+/// Call it first in `main`.
+///
+/// # Safety
+///
+/// No other thread may exist: this changes the environment of the process.
+pub unsafe fn clear_empty_vars(prefix: &str) {
+    let prefix = format!("{prefix}_");
+    let empty: Vec<OsString> = std::env::vars_os()
+        .filter(|(name, value)| {
+            value.is_empty() && name.as_encoded_bytes().starts_with(prefix.as_bytes())
+        })
+        .map(|(name, _)| name)
+        .collect();
+    for name in empty {
+        // SAFETY: the caller guarantees that no other thread exists.
+        unsafe { std::env::remove_var(name) };
+    }
+}

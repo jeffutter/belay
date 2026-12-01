@@ -8,7 +8,8 @@ use std::path::PathBuf;
 use belay_cli::{GlobalFlags, Globals, MIB, SharedArgs, TextArg, text_name};
 use belay_core::{IdentityFlags, Role};
 use clap::error::ErrorKind;
-use clap::{Args, CommandFactory, Parser, Subcommand};
+use clap::parser::ValueSource;
+use clap::{Args, CommandFactory, FromArgMatches, Parser, Subcommand};
 
 mod with_human {
     belay_cli::global_args!("BELAYT", human = "human");
@@ -261,4 +262,69 @@ fn a_text_argument_sits_beside_the_shared_flags() {
     };
     let note = show.note.resolve(&mut belay_cli::Input::stdin()).unwrap();
     assert_eq!(note.as_deref(), Some("hello"));
+}
+
+/// Flags whose variable the tests replace with one that cargo sets for every
+/// test, so that a variable supplies a value without the test setting one.
+const SUPPLIED: [(&str, &str); 3] = [
+    ("db", "CARGO_MANIFEST_DIR"),
+    ("author", "CARGO_PKG_NAME"),
+    ("session", "CARGO_PKG_NAME"),
+];
+
+/// The values of `argv` when the variables of [`SUPPLIED`] are set.
+fn parse_with_variables(argv: &[&str]) -> Globals {
+    let command = SUPPLIED
+        .into_iter()
+        .fold(Cli::<Human>::command(), |command, (id, variable)| {
+            command.mut_arg(id, |arg| arg.env(variable))
+        });
+    let matches = command
+        .try_get_matches_from(std::iter::once("tool").chain(argv.iter().copied()))
+        .unwrap();
+    Cli::<Human>::from_arg_matches(&matches)
+        .unwrap()
+        .global
+        .values()
+}
+
+#[test]
+fn a_value_that_only_a_variable_gives_is_not_reported() {
+    // The premise: `clap` itself does take each variable.
+    let matches = Cli::<Human>::command()
+        .mut_arg("db", |arg| arg.env("CARGO_MANIFEST_DIR"))
+        .try_get_matches_from(["tool", "show"])
+        .unwrap();
+    assert_eq!(matches.value_source("db"), Some(ValueSource::EnvVariable));
+
+    for argv in [&["show"][..], &["group", "add"]] {
+        assert_eq!(
+            parse_with_variables(argv),
+            Globals {
+                identity: Some(IdentityFlags::default()),
+                ..Globals::default()
+            },
+            "{argv:?}"
+        );
+    }
+}
+
+#[test]
+fn the_command_line_beats_a_variable_at_any_level() {
+    let flags = ["--db", "file.db", "--author", "ada", "--session", "s1"];
+    let expected = Globals {
+        db: Some(PathBuf::from("file.db")),
+        identity: Some(IdentityFlags {
+            role: None,
+            author: Some("ada".into()),
+            session: Some("s1".into()),
+        }),
+        ..Globals::default()
+    };
+    for command in [&["show"][..], &["group", "add"]] {
+        let before = [&flags[..], command].concat();
+        let after = [command, &flags[..]].concat();
+        assert_eq!(parse_with_variables(&before), expected, "{before:?}");
+        assert_eq!(parse_with_variables(&after), expected, "{after:?}");
+    }
 }

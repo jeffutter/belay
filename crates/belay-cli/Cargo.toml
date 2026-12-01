@@ -8,8 +8,8 @@ license.workspace = true
 [dependencies]
 belay-core.workspace = true
 clap = { workspace = true, features = ["derive", "env", "string"] }
-thiserror.workspace = true
-
-[dev-dependencies]
 serde.workspace = true
 serde_json.workspace = true
+signal-hook.workspace = true
+thiserror.workspace = true
+tokio = { workspace = true, features = ["rt", "signal", "macros"] }
