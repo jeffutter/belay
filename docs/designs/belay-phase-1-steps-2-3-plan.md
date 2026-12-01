@@ -1,6 +1,6 @@
 # belay phase 1 plan, steps 2 and 3
 
-* **Status:** Draft. Reviewed twice for implementation readiness; the fixes for the second review have not been re-reviewed. Not approved
+* **Status:** Approved by the author on 2026-11-30, at `6a9f7c2` (scree BEL-11, decision D-2). Reviewed twice for implementation readiness; the fixes for the second review have not been re-reviewed
 * **Date:** 2026-11-30
 * **Design:** [belay-design.md](belay-design.md)
 * **Phase 1 plan:** [belay-phase-1-plan.md](belay-phase-1-plan.md). This document replaces its sections "Open before step 2", "Step 2", "Step 3" and "Verification". Its decisions 1 to 11 are settled and still apply

@@ -338,6 +338,18 @@ After each switch, run `skill --check` and compare each running server's version
 | An empty `--db`, `submit` path or `edit` path is rejected when parsed. Today an empty `--db` selects the default database. Callers that can pass one are updated | cairn |
 | An empty `CAIRN_PROJECT` counts as unset, so a project is detected. `CAIRN_PROJECT=none` disables detection | cairn |
 | A database with an existing foreign key violation fails to upgrade and is left unchanged | scree, cairn |
+| Without `--db`, `<APP>_DB`, `XDG_DATA_HOME` and `HOME` the command fails with `storage` instead of using a relative directory | cairn |
+| The failure to locate the database without those four moves from exit 1 to 8 | scree |
+| A process that finds another one migrating waits up to 30 seconds instead of the 5 second busy timeout | scree, cairn |
+| The generated skill's command reference has a new layout: exit table, usage lines, headings, argument notes, no section for a group without a record | scree, cairn |
+| An installed skill file that exists and cannot be read is a `storage` error instead of stale | scree |
+| `skill --check` prints its result: cairn's check is silent today, and scree's text changes | scree, cairn |
+| The skill header is followed by one blank line | scree |
+| The Linux service unit has one `ExecStart` line. Today's unit is refused by systemd | scree |
+| The Linux service unit quotes each `ExecStart` word, and `%` and `$` in `extraArgs` are literal | cairn |
+| A `CAIRN_DB` that is not UTF-8 is used instead of rejected | cairn |
+| Server discovery lock, listen, query and bad reply errors move from exit 1 to 8. A second server for the same database still exits 1 | scree |
+| An unreadable working directory moves from exit 1 to 8 | scree |
 
 Files that depend on these include `~/.config/home-manager/modules/home/languages/ai/skills/maintainer-review/references/cairn.md` (retries without the revision check on exit 6), the scree ticket skills and loop workflows, the `ralph-scree` and `talus` extensions, both Herdr mods, cairn's `skill/workflow.md` and HTTP API clients, and both tools' skill prose and tests.
 
@@ -459,7 +471,7 @@ Work happens in phase order. Before each phase, write a plan for it against the 
 |---|---|---|
 | 0 | Remove the retry without `--base` from maintainer-review: on a conflict (exit 6 today), stop and report. Add the newer-database refusal to cairn, release it and update the home-manager pin. On each machine record versions, schema versions and running servers. Back up both databases. On a copy of each database, save output and exit codes for `submit`, `comment list --wait`, `list`, `done` and `reorder` under `~/belay-baseline/<host>/<tool>/` | The skill is rebuilt, the refusal is installed on both machines and the captures exist |
 | 1 | Step 1: list every command in current scree and cairn and express each with belay text types and records. A command that needs a workaround stops the project for a decision. Step 2: build the crates and the sample. Step 3: publish after the author's go-ahead, prove the git dependency, then tag | Step 1 passes before step 2 starts. Checks pass on Linux and macOS, and the sample builds from the git dependency |
-| 2 | Compare every stored path on both machines with the new scope rule, read-only. A path that no longer exists is reported and does not block | No existing path differs, or a migration is decided |
+| 2 | Compare every stored path on both machines with the new scope rule, read-only. A path that no longer exists is reported and does not block. Run `PRAGMA foreign_key_check` on both machines' databases (phase 1 decision 9) | No existing path differs, or a migration is decided |
 | 3 | Port scree without a schema change. Dependents change in phase 5 | Old binaries read rows written by new ones. Contract, role and prose tests pass |
 | 4 | Port cairn without a schema change, from the schema current at that time. Set the maintainer-review conflict code to 5 in phase 5 | As phase 3, plus the wait tests |
 | 5 | Release both tools. Change home-manager in one commit, then switch each machine as under Migration | `skill --check` passes, server versions match and each consumer run meets its expected result, written in the phase plan |
