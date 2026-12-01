@@ -5,10 +5,10 @@ use std::{
     io::{self, Read},
     os::fd::OwnedFd,
     process::{Child, Command, ExitStatus, Stdio},
-    thread,
     time::{Duration, Instant},
 };
 
+use rustix::event::{PollFd, PollFlags, Timespec, poll};
 use rustix::fs::{OFlags, fcntl_getfl, fcntl_setfl};
 use rustix_openpty::openpty;
 
@@ -31,6 +31,8 @@ pub(crate) struct Captured {
 struct Stream {
     source: File,
     bytes: Vec<u8>,
+    /// The pipe reached its end, so waiting on it would return at once.
+    ended: bool,
     /// The user side of a terminal stream. It stays open while the stream is
     /// read, so the child's exit neither loses buffered output nor turns a read
     /// into an error. `None` for a pipe.
@@ -43,6 +45,7 @@ impl Stream {
         Ok(Self {
             source: File::from(source),
             bytes: Vec::new(),
+            ended: false,
             user,
         })
     }
@@ -51,7 +54,10 @@ impl Stream {
     /// now.
     fn read_some(&mut self, buffer: &mut [u8]) -> io::Result<bool> {
         match self.source.read(buffer) {
-            Ok(0) => Ok(false),
+            Ok(0) => {
+                self.ended = true;
+                Ok(false)
+            }
             Ok(count) => {
                 self.bytes.extend_from_slice(&buffer[..count]);
                 Ok(true)
@@ -159,7 +165,7 @@ fn collect(
                     stderr: stderr.into_bytes(),
                 });
             }
-            thread::sleep(Duration::from_millis(5));
+            wait_readable(&[&stdout, &stderr])?;
         }
         if Instant::now() >= deadline {
             return Err(io::Error::new(
@@ -167,6 +173,27 @@ fn collect(
                 format!("the command did not finish within {timeout:?}"),
             ));
         }
+    }
+}
+
+/// Waits until one of the streams can be read, for at most 5ms. The child's
+/// exit cannot be waited on this way, so the caller looks at it again after.
+/// Sleeping the whole interval instead would cap a terminal, whose buffer holds
+/// a few kilobytes, at that much per interval.
+fn wait_readable(streams: &[&Stream]) -> io::Result<()> {
+    let mut fds: Vec<_> = streams
+        .iter()
+        .filter(|stream| !stream.ended)
+        .map(|stream| PollFd::new(&stream.source, PollFlags::IN))
+        .collect();
+    let timeout = Timespec {
+        tv_sec: 0,
+        tv_nsec: 5_000_000,
+    };
+    match poll(&mut fds, Some(&timeout)) {
+        Ok(_) => Ok(()),
+        Err(rustix::io::Errno::INTR) => Ok(()),
+        Err(error) => Err(error.into()),
     }
 }
 
