@@ -1,6 +1,6 @@
 # belay phase 1 plan, steps 2 and 3
 
-* **Status:** Draft. Reviewed twice for implementation readiness; the fixes for the second review have not been re-reviewed. One finding of it is open: a non-UTF-8 `<APP>_DB`. Not approved
+* **Status:** Draft. Reviewed twice for implementation readiness; the fixes for the second review have not been re-reviewed. Not approved
 * **Date:** 2026-11-30
 * **Design:** [belay-design.md](belay-design.md)
 * **Phase 1 plan:** [belay-phase-1-plan.md](belay-phase-1-plan.md). This document replaces its sections "Open before step 2", "Step 2", "Step 3" and "Verification". Its decisions 1 to 11 are settled and still apply
@@ -35,7 +35,7 @@ Continues the phase 1 plan's table. Approving this plan answers all of them. "De
 | # | Question | Answer | Rejected option | Cost | Departs |
 |---|---|---|---|---|---|
 | 12 | Do servers use `run_async`? | No. As in both tools today, a server command builds its own multi-thread runtime and exits 0 on SIGINT or SIGTERM. `run_async` is for waiting commands: a single-threaded runtime. On SIGINT the process ends by that signal | One runner with a switch for the two behaviors | Every server keeps its own runtime and signal code | Design: belay-cli runs every async command. Here only waiting commands use `run_async`. A server is a `local` command: the tool builds its runtime and handles its signals |
-| 13 | Who reads the shared variables (phase 1 decision 4 and "the adapter passes facts in")? | The adapter builds an `Env` value from the process and passes it in. belay crates read `<APP>_*` and the markers from that value only. `SharedArgs<T>` (the struct behind the generated `GlobalArgs`) keeps `env` on the `clap` arguments for help and validation, but reports only values typed on the command line | belay-core reading the process. Taking `clap`'s merged value, which loses the rule that chose a role | A test that needs `clap` and `Env` to agree must run a binary | Refines phase 1 decision 4: belay-core reads the shared variables from the `Env` value, not from the process |
+| 13 | Who reads the shared variables (phase 1 decision 4 and "the adapter passes facts in")? | The adapter builds an `Env` value from the process and passes it in. belay crates read `<APP>_*` and the markers from that value only. `SharedArgs<T>` (the struct behind the generated `GlobalArgs`) keeps `env` on the `clap` arguments for help and validation, but reports only values typed on the command line. `Env` keeps each value as an OS string, so a database path that is not UTF-8 is used, as D-3 allows for `--db` | belay-core reading the process. Taking `clap`'s merged value, which loses the rule that chose a role | A test that needs `clap` and `Env` to agree must run a binary | Refines phase 1 decision 4: belay-core reads the shared variables from the `Env` value, not from the process |
 | 14 | Which dependencies are added beyond the design's crate table and phase 1 decision 3? | `thiserror` in every crate with errors. `serde` and `serde_json` in belay-cli and belay-skill. `shlex` in belay-skill. `rustix` (pseudo-terminal), `serde_json` and `tempfile` in belay-test. For tests only: `insta` and `tempfile` in belay-skill; `tempfile` in belay-sqlite, belay-git and belay-discovery | Writing a shell tokenizer or terminal calls by hand | More crates to keep current | Crate table |
 | 15 | Where is the database without `XDG_DATA_HOME` and `HOME`? | An error (`storage`, exit 8), as scree fails | cairn's relative `.local/share`, which depends on the caller's directory. scree's exit 1 for this error | A caller that relied on either old behavior changes | scree and cairn. Migration rows |
 | 16 | How long does a process wait for another one's migration? | 30 seconds, then `busy`. When the database is behind, the lock also covers the tool's `setup` function (part 4) and the switch to WAL, and the migration transaction is immediate | Waiting without a limit, or only the 5 second busy timeout, which a large rebuild can exceed | A migration that runs longer than 30 seconds makes waiting calls fail `busy` | scree and cairn. Migration row |
@@ -63,6 +63,7 @@ Continues the phase 1 plan's table. Approving this plan answers all of them. "De
 | The skill header is followed by one blank line | scree |
 | The Linux service unit has one `ExecStart` line. Today's unit is refused by systemd | scree |
 | The Linux service unit quotes each `ExecStart` word, and `%` and `$` in `extraArgs` are literal | cairn |
+| A `CAIRN_DB` that is not UTF-8 is used instead of rejected | cairn |
 | Server discovery lock, listen, query and bad reply errors move from exit 1 to 8. A second server for the same database still exits 1 | scree |
 | An unreadable working directory moves from exit 1 to 8 | scree |
 
@@ -142,10 +143,11 @@ pub trait Render: Report {
 pub const AGENT_MARKERS: [&str; 4] =
     ["CLAUDECODE", "AI_AGENT", "CLAUDE_CODE_ENTRYPOINT", "PI_CODING_AGENT"];
 #[derive(Debug, Clone, Default)]
-pub struct Env { pub vars: HashMap<String, String>,
+pub struct Env { pub vars: HashMap<String, OsString>,
                  pub stdin_tty: bool, pub stdout_tty: bool, pub stderr_tty: bool }
 impl Env {
-    pub fn get(&self, name: &str) -> Option<&str>;      // empty reads as unset
+    pub fn get(&self, name: &str) -> Option<&str>;      // empty or not UTF-8 reads as unset
+    pub fn get_os(&self, name: &str) -> Option<&OsStr>; // empty reads as unset; for paths
     pub fn marker(&self) -> Option<&'static str>;       // first set marker, list order
 }
 impl Role { pub fn label(self, tool: &ToolInfo) -> &'static str; } // "agent" or human_role
@@ -201,7 +203,7 @@ Rules:
 
 * `resolve` returns `Ok(None)` when `human_role` is `None`. Role: `flags.role` (`Flag`), else `<APP>_ROLE` (`Variable`; a value other than `agent` or the human name is `BadValue` with `expected` = `agent or <human name>`), else a set marker gives agent (`Marker(name)`), else human when `stdin_tty && stdout_tty` (`Terminal`), else agent (`Default`). `Role::label` returns `human` for `Human` when `human_role` is `None`.
 * Author: `flags.author` if not empty, else `<APP>_AUTHOR`, else the role label. Session: `flags.session` if not empty, else `<APP>_SESSION`, else, with `claude_fallback`, `CLAUDE_CODE_SESSION_ID`. `session_explicit` is true for the first two.
-* `decide`: both flags, else the flag, else `<APP>_FORMAT` (`json` or `text`, case-sensitive; another value is `BadValue` with `expected` = `json or text`), else a marker means JSON, else text on a terminal, JSON otherwise. The role is not an input.
+* `decide`: both flags, else the flag, else `<APP>_FORMAT` (`json` or `text`, case-sensitive; another value is `BadValue` with `expected` = `json or text`), else a marker means JSON, else text on a terminal, JSON otherwise. An `<APP>_FORMAT` that is not UTF-8 is also `BadValue`, with the value converted lossily. The role is not an input.
 * `Diagnostics` is a result with status `Done` and no warnings. `json()` is the compact serialization, `raw()` is `None`. `text()` ignores the style and writes these lines for the present parts, in this order, then one `<key>: <compact JSON>` line per tool field in key order. `<reason>` is the snake case name, or `marker <NAME>`:
 
   ```text
@@ -238,7 +240,7 @@ Exit table (`meaning` and `advice` are the exact strings; `none` under Names mea
 
 * Every code 0 to 8 appears once, in order. Each `Category` has a row for `exit()` that lists `code()`. `Status` exits are 0, 7, 1.
 * Role: each step of the rule wins over all later ones; each of the four markers. An empty marker, role, author and session count as unset. Also a terminal on only one of stdin and stdout gives agent (`Default`); bad `<APP>_ROLE` is `BadValue`; no human role gives `None`; session fallback on and off.
-* Format, the design's cases with prefix `T` and human role `human`: (`--json`, terminal) JSON/`Flag`; (`T_FORMAT=text`, marker, terminal) text/`Variable`; (marker, terminal) JSON/`Marker`; (`T_ROLE=human`, marker, terminal) JSON/`Marker`; (`T_ROLE=agent`, no marker, terminal) text/`Terminal`; (no marker, piped input, terminal output) text/`Terminal`. `decide` takes no role argument; the design's `--role` rows are proven against binaries in `parse.rs` (part 3) and `role-format` (part 8). Also both flags `BothFormats`, bad `T_FORMAT` `BadValue`, no terminal JSON/`NotTerminal`.
+* Format, the design's cases with prefix `T` and human role `human`: (`--json`, terminal) JSON/`Flag`; (`T_FORMAT=text`, marker, terminal) text/`Variable`; (marker, terminal) JSON/`Marker`; (`T_ROLE=human`, marker, terminal) JSON/`Marker`; (`T_ROLE=agent`, no marker, terminal) text/`Terminal`; (no marker, piped input, terminal output) text/`Terminal`. `decide` takes no role argument; the design's `--role` rows are proven against binaries in `parse.rs` (part 3) and `role-format` (part 8). Also both flags `BothFormats`, bad `T_FORMAT` and a `T_FORMAT` that is not UTF-8 `BadValue`, no terminal JSON/`NotTerminal`.
 * Diagnostics: JSON of an empty value is `{}`. A tool field appears at the top level. A server without a version renders `unknown`.
 
 ### 2. belay-macros
@@ -277,7 +279,7 @@ impl Cli {
     pub fn help_as_usage(self, cmd: clap::Command) -> ExitCode;       // help on stdout, exit 2
 }
 pub fn args_from_process() -> Vec<OsString>;
-pub fn env_from_process() -> Env;                       // skips variables that are not UTF-8
+pub fn env_from_process() -> Env;                       // keeps every value; skips a name that is not UTF-8
 pub unsafe fn clear_empty_vars(prefix: &str);           // removes empty `<prefix>_*`
 // run_async.rs
 pub fn run_async<F: Future>(f: F) -> Result<F::Output, CliError>;
@@ -325,13 +327,13 @@ Output:
 | `crates/belay-cli/src/lib.rs`, `global.rs` | Export; decision 13 |
 | `crates/belay-cli/Cargo.toml` | Add `serde`, `serde_json`, `tokio` (features `rt`, `signal`, `macros`), `signal-hook`; `serde` and `serde_json` leave the dev-dependencies |
 | `crates/belay-cli/lints/clippy.toml` | Create |
-| `crates/belay-cli/src/bin/belay-testtool.rs`, `belay-testtool-plain.rs`, `src/bin/shared/mod.rs` | Create. A test tool with identity (name `belaytt`, prefix `BELAYTT`, `human_role: Some("human")`) and one without (name `belaytp`, prefix `BELAYTP`), both with version `env!("CARGO_PKG_VERSION")`. `big` is `{"text":"..."}` in JSON; the text form of `caller` and `cwd` is their JSON. Commands: `ok [--outcome done\|timed-out\|findings] [--warn <TEXT>]...` (JSON `{"outcome":"<value>"}`, text `outcome: <value>`), `raw` (the bytes `raw\x00\xff`), `big` (1 MiB of `x` as text), `fail <CATEGORY>` (a `Category::code()` value; message `failed`), `caller` (JSON of `Option<Caller>`, `null` without one), `cwd` (JSON `{"cwd":"..."}`), `group item` (a group whose subcommand is required; `item` prints as `ok`), `hang` (inside `run_async`: `emit` `ready` on stdout, hold a guard that prints `dropped` to stderr, wait forever). No subcommand calls `help_as_usage` |
+| `crates/belay-cli/src/bin/belay-testtool.rs`, `belay-testtool-plain.rs`, `src/bin/shared/mod.rs` | Create. A test tool with identity (name `belaytt`, prefix `BELAYTT`, `human_role: Some("human")`) and one without (name `belaytp`, prefix `BELAYTP`), both with version `env!("CARGO_PKG_VERSION")`. `big` is `{"text":"..."}` in JSON; the text form of `caller` and `cwd` is their JSON. Commands: `ok [--outcome done\|timed-out\|findings] [--warn <TEXT>]...` (JSON `{"outcome":"<value>"}`, text `outcome: <value>`), `raw` (the bytes `raw\x00\xff`), `big` (1 MiB of `x` as text), `fail <CATEGORY>` (a `Category::code()` value; message `failed`), `caller` (JSON of `Option<Caller>`, `null` without one), `cwd` (JSON `{"cwd":"..."}`), `env-db` (the bytes of `env().get_os("BELAYTT_DB")` as a raw result), `group item` (a group whose subcommand is required; `item` prints as `ok`), `hang` (inside `run_async`: `emit` `ready` on stdout, hold a guard that prints `dropped` to stderr, wait forever). No subcommand calls `help_as_usage` |
 | `crates/belay-cli/tests/{parse,output,no_identity,interrupt}.rs` | Create. They run the two binaries with a cleared environment |
 | `crates/belay-cli/tests/global.rs` | Add the value source cases |
 
 Test cases:
 
-* `parse.rs`: bad flag gives exit 2 with JSON on a pipe; `--text` gives `error: `; `--json --text` gives exit 2 JSON; in `-- --text` the flag after `--` does not set the error format (stderr is JSON); `--help` and `--version` exit 0 on stdout; no arguments gives help on stdout, empty stderr, exit 2; `group` gives exit 2, empty stdout and a `usage` JSON error on stderr, and `--text group` gives help on stderr that does not start with `error: `; bad `BELAYTT_FORMAT` is `usage` JSON; empty `BELAYTT_ROLE` is ignored; `BELAYTT_ROLE=bogus caller` gives exit 2 and a `usage` JSON error; `caller` reports `Variable` for `BELAYTT_ROLE=agent` and `Flag` when `--role human` follows the subcommand with that variable set.
+* `parse.rs`: bad flag gives exit 2 with JSON on a pipe; `--text` gives `error: `; `--json --text` gives exit 2 JSON; in `-- --text` the flag after `--` does not set the error format (stderr is JSON); `--help` and `--version` exit 0 on stdout; no arguments gives help on stdout, empty stderr, exit 2; `group` gives exit 2, empty stdout and a `usage` JSON error on stderr, and `--text group` gives help on stderr that does not start with `error: `; bad `BELAYTT_FORMAT` is `usage` JSON; empty `BELAYTT_ROLE` is ignored; `BELAYTT_ROLE=bogus caller` gives exit 2 and a `usage` JSON error; `env-db` with a `BELAYTT_DB` that is not UTF-8 writes the same bytes; `caller` reports `Variable` for `BELAYTT_ROLE=agent` and `Flag` when `--role human` follows the subcommand with that variable set.
 * `output.rs`: each outcome gives exit 0, 7, 1 with a result; each category gives its exit and code; warnings go to stderr in order and stdout stays parseable; `raw` bytes are identical with `--json` and `--text`; `big | closed pipe` exits 0 with empty stderr; `help_as_usage` exit 2; `cwd` started by `sh -c 'cd "$1" && rmdir "$1" && exec "$2" cwd'` gives exit 8, code `storage`.
 * Unit tests in `output.rs`: newline rules, empty text, a writer that fails with another error gives exit 8.
 * `no_identity.rs`: `--role` is a `clap` error; `caller` prints JSON `null`; format and parse error rules hold.
@@ -370,7 +372,7 @@ impl From<rusqlite::Error> for Error;   // locked or busy: Busy, else Sqlite
 
 All categories except `Busy` and `LockTimeout` are `Storage`.
 
-* `resolve_path`: `flag`, else `<APP>_DB`, else `$XDG_DATA_HOME/<name>/<name>.db`, else `$HOME/.local/share/<name>/<name>.db`, else `Location`. `<name>` is `tool.name`. Empty values are unset (from the command line an empty `--db` never arrives: `clap` rejects it, phase 1 decision 11).
+* `resolve_path`: `flag`, else `<APP>_DB`, else `$XDG_DATA_HOME/<name>/<name>.db` (all three variables read with `Env::get_os`), else `$HOME/.local/share/<name>/<name>.db`, else `Location`. `<name>` is `tool.name`. Empty values are unset (from the command line an empty `--db` never arrives: `clap` rejects it, phase 1 decision 11).
 * `open`:
   1. Create the parent directory.
   2. Open, set a 5 second busy timeout.
@@ -397,7 +399,7 @@ All categories except `Busy` and `LockTimeout` are `Storage`.
 
 Test cases:
 
-* Path precedence for all five outcomes, empty values included.
+* Path precedence for all five outcomes, empty values included. An `<APP>_DB` that is not UTF-8 is returned unchanged.
 * Fresh database: version 4, `journal_mode` WAL, `foreign_keys` 1, busy timeout 5000. `setup` that sets `auto_vacuum=FULL` leaves `auto_vacuum` 1.
 * From each version 0 to 3: ends at 4.
 * cairn 3 to 4 with one row each in `artifacts`, `revisions`, `blobs`, `revision_files`, `comments`, `embeds`: every count stays 1.
