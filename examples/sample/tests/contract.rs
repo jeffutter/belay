@@ -1,0 +1,379 @@
+//! The behavior of the built tool that a caller relies on.
+
+// The crate is a binary, so its command records and skill are reached by
+// compiling the adapter again here. Most of it is unused by the tests.
+#[path = "../src/main.rs"]
+#[allow(dead_code)]
+mod sample;
+
+use std::io::{BufRead, BufReader, Read};
+use std::os::unix::process::ExitStatusExt;
+use std::path::{Path, PathBuf};
+use std::process::{Child, Command, ExitStatus, Output, Stdio};
+use std::sync::mpsc;
+use std::thread;
+use std::time::{Duration, Instant};
+
+use belay_core::{AGENT_MARKERS, Category, RolesAllowed, Specs, Status};
+use belay_test::{Binary, assert_error, assert_status, check_binary};
+use serde_json::{Value, json};
+use tempfile::TempDir;
+
+const SAMPLE: &str = env!("CARGO_BIN_EXE_sample");
+
+/// The longest any one process may take.
+const LIMIT: Duration = Duration::from_secs(10);
+
+/// The commands that only one role may run, each with arguments that parse.
+const ROLE_LIMITED: [(&str, &[&str]); 1] = [("seal", &["seal", "a"])];
+
+/// A temporary directory that holds the database of one test.
+struct Notes {
+    directory: TempDir,
+}
+
+impl Notes {
+    fn new() -> Notes {
+        Notes {
+            directory: tempfile::tempdir().unwrap(),
+        }
+    }
+
+    fn database(&self) -> PathBuf {
+        self.directory.path().join("sample.db")
+    }
+
+    /// The tool in this directory, seeing none of the caller's settings. Test
+    /// runs inside an agent session carry the markers that this removes.
+    fn command(&self, args: &[&str]) -> Command {
+        let mut command = Command::new(SAMPLE);
+        for name in belay_cli::env_from_process().vars.keys() {
+            if name.starts_with("SAMPLE_") {
+                command.env_remove(name);
+            }
+        }
+        for name in AGENT_MARKERS.into_iter().chain([
+            "CLAUDE_CODE_SESSION_ID",
+            "NO_COLOR",
+            "XDG_DATA_HOME",
+            "GIT_DIR",
+            "GIT_WORK_TREE",
+        ]) {
+            command.env_remove(name);
+        }
+        command
+            .args(args)
+            .current_dir(self.directory.path())
+            .env("HOME", self.directory.path())
+            .env("SAMPLE_DB", self.database())
+            .env("GIT_CONFIG_GLOBAL", "/dev/null")
+            .stdin(Stdio::null())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped());
+        command
+    }
+
+    fn start(&self, args: &[&str]) -> Running {
+        Running(self.command(args).spawn().unwrap())
+    }
+
+    fn run(&self, args: &[&str]) -> Output {
+        self.start(args).finish()
+    }
+
+    /// Runs a command that must succeed, and returns its result.
+    fn ok(&self, args: &[&str]) -> Value {
+        let output = self.run(args);
+        assert_status(&output, Status::Done);
+        result(&output)
+    }
+
+    fn only_note(&self) -> Value {
+        let mut listed = self.ok(&["list"]);
+        let notes = listed["notes"].as_array_mut().unwrap();
+        assert_eq!(notes.len(), 1, "{notes:?}");
+        notes.remove(0)
+    }
+}
+
+fn result(output: &Output) -> Value {
+    serde_json::from_slice(&output.stdout).unwrap()
+}
+
+/// A child process that does not outlive its test.
+struct Running(Child);
+
+impl Running {
+    /// Waits for the process to end, for at most [`LIMIT`].
+    fn wait(&mut self) -> ExitStatus {
+        let deadline = Instant::now() + LIMIT;
+        loop {
+            if let Some(status) = self.0.try_wait().unwrap() {
+                return status;
+            }
+            assert!(Instant::now() < deadline, "the process did not end");
+            thread::sleep(Duration::from_millis(10));
+        }
+    }
+
+    /// Waits as [`Running::wait`] does, then reads what is left of the output.
+    /// The output of these commands fits in a pipe, so none blocks on it.
+    fn finish(mut self) -> Output {
+        let status = self.wait();
+        let mut stdout = Vec::new();
+        if let Some(mut pipe) = self.0.stdout.take() {
+            pipe.read_to_end(&mut stdout).unwrap();
+        }
+        let mut stderr = Vec::new();
+        let mut pipe = self.0.stderr.take().unwrap();
+        pipe.read_to_end(&mut stderr).unwrap();
+        Output {
+            status,
+            stdout,
+            stderr,
+        }
+    }
+
+    fn is_running(&mut self) -> bool {
+        self.0.try_wait().unwrap().is_none()
+    }
+
+    /// Sends the signal `name`, such as `INT`.
+    fn signal(&self, name: &str) {
+        // `kill` is a shell builtin, so this needs no program besides the shell.
+        let kill = Command::new("sh")
+            .args(["-c", &format!("kill -{name} {}", self.0.id())])
+            .status()
+            .unwrap();
+        assert!(kill.success());
+    }
+}
+
+impl Drop for Running {
+    fn drop(&mut self) {
+        // Both fail only for a process that has already been waited for.
+        let _ = self.0.kill();
+        let _ = self.0.wait();
+    }
+}
+
+#[test]
+fn the_binary_meets_the_shared_contract() {
+    check_binary(Binary {
+        path: Path::new(SAMPLE),
+        tool: &sample::TOOL,
+        ok: &["list"],
+        bad: &["--nope"],
+    });
+}
+
+#[test]
+fn a_write_from_an_old_revision_conflicts() {
+    let notes = Notes::new();
+    notes.ok(&["put", "a", "one", "--base", "0"]);
+    let before = notes.only_note();
+
+    let second = notes.run(&["put", "a", "two", "--base", "0"]);
+
+    assert_error(&second, Category::Conflict);
+    assert_eq!(second.status.code(), Some(5));
+    assert_eq!(notes.only_note(), before);
+}
+
+#[test]
+fn an_agent_may_not_seal() {
+    let notes = Notes::new();
+    let output = notes.run(&["--role", "agent", "seal", "a"]);
+
+    assert_error(&output, Category::Refused);
+    assert_eq!(output.status.code(), Some(4));
+    assert!(!notes.database().exists());
+}
+
+#[test]
+fn a_sealed_note_takes_no_write() {
+    let notes = Notes::new();
+    notes.ok(&["put", "a", "one", "--base", "0"]);
+    notes.ok(&["--role", "human", "seal", "a"]);
+
+    let output = notes.run(&["put", "a", "three", "--base", "1"]);
+
+    assert_error(&output, Category::Refused);
+    assert_eq!(notes.only_note()["body"], "one");
+}
+
+#[test]
+fn each_role_limited_command_refuses_the_other_role() {
+    let limited = sample::Command::specs().into_iter().filter_map(|spec| {
+        let other = match spec.roles {
+            RolesAllowed::Any => return None,
+            RolesAllowed::HumanOnly => "agent",
+            RolesAllowed::AgentOnly => "human",
+        };
+        Some((spec.path.join(" "), other))
+    });
+    for (path, other) in limited {
+        let (_, args) = ROLE_LIMITED
+            .iter()
+            .find(|(name, _)| *name == path)
+            .unwrap_or_else(|| panic!("add `{path}` to ROLE_LIMITED"));
+        let output = Notes::new().run(&[&["--role", other], *args].concat());
+        assert_error(&output, Category::Refused);
+    }
+}
+
+#[test]
+fn a_wait_times_out() {
+    let notes = Notes::new();
+    notes.ok(&["put", "a", "one", "--base", "0"]);
+
+    let output = notes.run(&["wait", "a", "--after", "1", "--timeout", "1"]);
+
+    assert_status(&output, Status::TimedOut);
+    assert_eq!(output.status.code(), Some(7));
+    let waited = result(&output);
+    assert_eq!(waited["timed_out"], true);
+    assert_eq!(waited["note"]["revision"], 1);
+}
+
+#[test]
+fn a_write_wakes_a_wait() {
+    let notes = Notes::new();
+    notes.ok(&["put", "a", "one", "--base", "0"]);
+    let mut waiting = notes.start(&["wait", "a", "--after", "1"]);
+    thread::sleep(Duration::from_millis(300));
+    assert!(waiting.is_running());
+
+    notes.ok(&["put", "a", "two", "--base", "1"]);
+
+    let output = waiting.finish();
+    assert_status(&output, Status::Done);
+    assert_eq!(result(&output)["note"]["revision"], 2);
+}
+
+/// Shows that `wait` runs where an interrupt ends it. The handler itself is
+/// tested in belay-cli.
+#[test]
+fn an_interrupt_ends_a_wait() {
+    let notes = Notes::new();
+    let mut waiting = notes.start(&["wait", "a", "--after", "9"]);
+    // The command prints nothing before its handler is installed.
+    thread::sleep(Duration::from_millis(500));
+    assert!(waiting.is_running());
+
+    waiting.signal("INT");
+
+    let status = waiting.wait();
+    assert_eq!(status.signal(), Some(2), "{status:?}");
+}
+
+#[test]
+fn a_server_is_discovered_until_it_stops() {
+    let notes = Notes::new();
+    let mut server = notes.start(&["serve", "--port", "0"]);
+    let stdout = server.0.stdout.take().unwrap();
+    // Read on a thread, so that a server that prints nothing fails the test.
+    let (sender, receiver) = mpsc::channel();
+    thread::spawn(move || {
+        let mut line = String::new();
+        BufReader::new(stdout).read_line(&mut line).unwrap();
+        // The test has failed already if nothing receives.
+        let _ = sender.send(line);
+    });
+    let line = receiver.recv_timeout(LIMIT).unwrap();
+    let served: Value = serde_json::from_str(&line).unwrap_or_else(|error| {
+        // A server that failed has said why on standard error.
+        let _ = server.0.kill();
+        let mut stderr = String::new();
+        let mut pipe = server.0.stderr.take().unwrap();
+        pipe.read_to_string(&mut stderr).unwrap();
+        panic!("{error}: {line:?}\n{stderr}")
+    });
+    let address = served["address"].as_str().unwrap();
+    assert_eq!(served["database"], json!(notes.database()));
+
+    assert_eq!(notes.ok(&["status"]), json!({ "address": address }));
+
+    let second = notes.run(&["serve", "--port", "0"]);
+    assert_error(&second, Category::Failure);
+    assert_eq!(second.status.code(), Some(1));
+
+    let report = &notes.ok(&["doctor"])["server"];
+    assert_eq!(report["state"], "running");
+    assert_eq!(report["address"], address);
+    assert_eq!(report["version"], sample::TOOL.version);
+
+    server.signal("TERM");
+    let stopped = server.wait();
+    assert_eq!(stopped.code(), Some(0), "{stopped:?}");
+    assert!(!notes.directory.path().join("sample.db.sock").exists());
+    assert_error(&notes.run(&["status"]), Category::NotFound);
+}
+
+#[test]
+fn doctor_creates_nothing() {
+    let notes = Notes::new();
+
+    let report = notes.ok(&["doctor"]);
+
+    assert_eq!(report["database"]["problem"], "missing");
+    let created: Vec<_> = notes.directory.path().read_dir().unwrap().collect();
+    assert!(created.is_empty(), "{created:?}");
+}
+
+#[test]
+fn a_note_records_the_repository_it_was_written_from() {
+    let notes = Notes::new();
+    let repository = notes.directory.path().join("repository");
+    let git = |args: &[&str]| {
+        let status = Command::new("git")
+            .args(["-c", "init.defaultBranch=main"])
+            .args(args)
+            .current_dir(notes.directory.path())
+            .env_remove("GIT_DIR")
+            .env_remove("GIT_WORK_TREE")
+            .env("GIT_CONFIG_GLOBAL", "/dev/null")
+            .env("GIT_CONFIG_NOSYSTEM", "1")
+            .env("GIT_AUTHOR_NAME", "Test")
+            .env("GIT_AUTHOR_EMAIL", "test@example.com")
+            .env("GIT_COMMITTER_NAME", "Test")
+            .env("GIT_COMMITTER_EMAIL", "test@example.com")
+            .status()
+            .unwrap();
+        assert!(status.success(), "git {args:?}");
+    };
+    git(&["init", "-q", "repository"]);
+    git(&[
+        "-C",
+        "repository",
+        "commit",
+        "-qm",
+        "Start",
+        "--allow-empty",
+    ]);
+
+    let output = Running(
+        notes
+            .command(&["put", "a", "one", "--base", "0"])
+            .current_dir(&repository)
+            .spawn()
+            .unwrap(),
+    )
+    .finish();
+
+    assert_status(&output, Status::Done);
+    let root = repository.canonicalize().unwrap();
+    assert_eq!(result(&output)["project_root"], json!(root));
+}
+
+#[test]
+fn the_skill_shows_the_commands_an_agent_may_see() {
+    belay_skill::testing::assert_prose_parses(&sample::skill());
+
+    let output = Notes::new().run(&["--role", "agent", "skill"]);
+
+    assert_status(&output, Status::Done);
+    let skill = String::from_utf8(output.stdout).unwrap();
+    assert!(skill.contains("\n### `sample seal <NAME>"), "{skill}");
+    assert!(!skill.contains("\n### `sample serve"), "{skill}");
+}

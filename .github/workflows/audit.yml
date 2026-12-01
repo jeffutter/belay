@@ -19,3 +19,8 @@ jobs:
     uses: ./.github/workflows/rust-audit.yml
     with:
       working-directory: .
+
+  audit-sample:
+    uses: ./.github/workflows/rust-audit.yml
+    with:
+      working-directory: examples/sample

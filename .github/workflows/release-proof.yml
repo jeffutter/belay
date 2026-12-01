@@ -1,0 +1,23 @@
+name: Release proof
+
+# Builds and packages the sample through the reusable release workflow, and
+# uploads the archives as workflow artifacts. Nothing is released.
+on:
+  push:
+    branches:
+      - main
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  sample:
+    uses: ./.github/workflows/rust-release.yml
+    with:
+      binary: sample
+      manifest-dir: examples/sample
+      flake-dir: examples/sample
+      publish: false
+    secrets:
+      CACHIX_AUTH_TOKEN: ${{ secrets.CACHIX_AUTH_TOKEN }}

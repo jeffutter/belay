@@ -1,0 +1,388 @@
+//! `sample` keeps short notes. It is a small tool that uses every belay crate;
+//! this file is its command line adapter and its server.
+
+mod logic;
+
+use std::io;
+use std::net::Ipv4Addr;
+use std::path::PathBuf;
+use std::process::ExitCode;
+use std::time::Duration;
+
+use belay_cli::{
+    Cli, CliError, Input, MIB, Parsed, PositionalText, TextError, args_from_process,
+    clear_empty_vars, env_from_process, run_async, text_name,
+};
+use belay_core::{
+    Categorize, Category, Diagnostics, FormatReport, NoProgress, Render, RoleReport, Specs, Style,
+    ToolInfo,
+};
+use belay_discovery::{Claim, ServerStatus};
+use belay_skill::Skill;
+use clap::{CommandFactory, Parser, Subcommand};
+use serde::{Deserialize, Serialize};
+use thiserror::Error;
+use tokio::net::TcpListener;
+use tokio::signal::unix::{SignalKind, signal};
+
+use logic::{Ctx, PutInput, WaitInput};
+
+pub(crate) const TOOL: ToolInfo = ToolInfo {
+    name: "sample",
+    env_prefix: "SAMPLE",
+    human_role: Some("human"),
+    version: env!("CARGO_PKG_VERSION"),
+};
+
+/// How long the server waits after a failed `accept`.
+const ACCEPT_RETRY: Duration = Duration::from_millis(100);
+
+belay_cli::global_args!("SAMPLE", human = "human");
+
+text_name!(
+    Body,
+    "body",
+    "BODY",
+    "The text of the note, or `-` for stdin",
+    MIB
+);
+
+/// Keep short notes.
+#[derive(Parser)]
+#[command(name = "sample", version)]
+struct Root {
+    #[command(flatten)]
+    global: GlobalArgs,
+    #[command(subcommand)]
+    command: Option<Command>,
+}
+
+impl Parsed for Root {
+    fn globals(&self) -> belay_cli::Globals {
+        self.global.values()
+    }
+}
+
+#[derive(Subcommand, belay_core::Specs)]
+pub(crate) enum Command {
+    /// List all notes by name.
+    #[belay(reads)]
+    List,
+    /// Write a note, if it is still at the revision you read.
+    #[belay(writes, needs_dir)]
+    Put {
+        /// The name of the note.
+        name: String,
+        #[command(flatten)]
+        body: PositionalText<Body>,
+        /// The revision you read, or 0 for a new note.
+        #[arg(long, value_name = "REV")]
+        base: u32,
+    },
+    /// Close a note to further writes.
+    #[belay(writes, human_only)]
+    Seal {
+        /// The name of the note.
+        name: String,
+    },
+    /// Wait until a note moves past a revision.
+    #[belay(reads)]
+    Wait {
+        /// The name of the note.
+        name: String,
+        /// Wait for a revision above this one; a missing note is at 0.
+        #[arg(long, value_name = "REV")]
+        after: u32,
+        /// Give up after this many seconds.
+        #[arg(long, value_name = "SECONDS", default_value_t = 30)]
+        timeout: u64,
+    },
+    /// Serve the database until interrupted.
+    #[belay(local, hidden_from_skill)]
+    Serve {
+        /// The port to listen on, on the loopback address; 0 picks a free one.
+        #[arg(long, default_value_t = 7979)]
+        port: u16,
+    },
+    /// Show the address of the running server.
+    #[belay(reads)]
+    Status,
+    /// Print the agent skill, or check an installed copy.
+    #[belay(local, needs_dir, hidden_from_skill)]
+    Skill {
+        /// Compare this file with the skill instead of printing it.
+        #[arg(long, value_name = "PATH")]
+        check: Option<PathBuf>,
+    },
+    /// Show how this call is set up.
+    #[belay(reads, needs_dir)]
+    Doctor,
+}
+
+/// Where the server can be reached: its fields in discovery, and the result of
+/// `status`.
+#[derive(Debug, Serialize, Deserialize, belay_core::Report)]
+#[report(done)]
+struct Address {
+    address: String,
+}
+
+impl Render for Address {
+    fn json(&self) -> serde_json::Result<String> {
+        serde_json::to_string(self)
+    }
+
+    fn text(&self, _: &Style) -> String {
+        self.address.clone()
+    }
+
+    fn raw(&self) -> Option<&[u8]> {
+        None
+    }
+}
+
+/// What `serve` prints once it is ready.
+#[derive(Debug, Serialize, belay_core::Report)]
+#[report(done)]
+struct Served {
+    address: String,
+    database: String,
+}
+
+impl Render for Served {
+    fn json(&self) -> serde_json::Result<String> {
+        serde_json::to_string(self)
+    }
+
+    fn text(&self, _: &Style) -> String {
+        format!("serving {} for {}", self.address, self.database)
+    }
+
+    fn raw(&self) -> Option<&[u8]> {
+        None
+    }
+}
+
+#[derive(Debug, Error)]
+enum MainError {
+    #[error(transparent)]
+    Logic(#[from] logic::Error),
+    #[error(transparent)]
+    Cli(#[from] CliError),
+    #[error(transparent)]
+    Text(#[from] TextError),
+    #[error(transparent)]
+    Db(#[from] belay_sqlite::Error),
+    #[error(transparent)]
+    Git(#[from] belay_git::Error),
+    #[error(transparent)]
+    Discovery(#[from] belay_discovery::Error),
+    #[error(transparent)]
+    Skill(#[from] belay_skill::Error),
+    #[error("no sample server is running for {}", db.display())]
+    NoServer { db: PathBuf },
+    /// The runtime, listener or signal setup of `serve`.
+    #[error("cannot run the server")]
+    Server(#[source] io::Error),
+}
+
+impl Categorize for MainError {
+    fn category(&self) -> Category {
+        match self {
+            Self::Logic(error) => error.category(),
+            Self::Cli(error) => error.category(),
+            Self::Text(error) => error.category(),
+            Self::Db(error) => error.category(),
+            Self::Git(error) => error.category(),
+            Self::Discovery(error) => error.category(),
+            Self::Skill(error) => error.category(),
+            Self::NoServer { .. } => Category::NotFound,
+            Self::Server(_) => Category::Storage,
+        }
+    }
+}
+
+fn main() -> ExitCode {
+    // SAFETY: first in `main`, so no other thread exists.
+    unsafe { clear_empty_vars(TOOL.env_prefix) };
+    let (cli, root) = match Cli::parse::<Root>(&TOOL, args_from_process(), env_from_process()) {
+        Ok(parsed) => parsed,
+        Err(status) => return status,
+    };
+    let Some(command) = root.command else {
+        return cli.help_as_usage(Root::command());
+    };
+    match command {
+        Command::List => {
+            // `list` does not use the caller's directory, so a removed one does
+            // not fail it.
+            let result = context(&cli, PathBuf::new()).and_then(|ctx| Ok(logic::list(&ctx)?));
+            cli.finish(result)
+        }
+        Command::Put { name, body, base } => {
+            let result = put(&cli, name, body, base);
+            cli.finish(result)
+        }
+        Command::Seal { name } => {
+            // No directory is needed here either.
+            let result =
+                context(&cli, PathBuf::new()).and_then(|ctx| Ok(logic::seal(&ctx, &name)?));
+            cli.finish(result)
+        }
+        Command::Wait {
+            name,
+            after,
+            timeout,
+        } => {
+            let input = WaitInput {
+                name,
+                after,
+                timeout: Duration::from_secs(timeout),
+            };
+            // No directory is needed here either.
+            let result = context(&cli, PathBuf::new())
+                .and_then(|ctx| Ok(run_async(logic::wait(&ctx, input, &NoProgress))??));
+            cli.finish(result)
+        }
+        Command::Serve { port } => match serve(&cli, port) {
+            Ok(()) => ExitCode::SUCCESS,
+            Err(error) => cli.finish(Err::<Served, _>(error)),
+        },
+        Command::Status => {
+            let result = status(&cli);
+            cli.finish(result)
+        }
+        Command::Skill { check: None } => cli.finish(skill().generate().map_err(MainError::from)),
+        Command::Skill { check: Some(path) } => {
+            cli.finish(skill().check(&path).map_err(MainError::from))
+        }
+        Command::Doctor => {
+            let result = doctor(&cli);
+            cli.finish(result)
+        }
+    }
+}
+
+/// The database of this call. Only a command that uses it asks, so the others
+/// work where it cannot be located.
+fn database(cli: &Cli) -> Result<PathBuf, MainError> {
+    let flag = cli.globals().db.as_deref();
+    Ok(belay_sqlite::resolve_path(&TOOL, flag, cli.env())?)
+}
+
+fn context(cli: &Cli, cwd: PathBuf) -> Result<Ctx, MainError> {
+    let caller = cli
+        .caller()
+        .expect("sample names a human role, so every call has a caller")
+        .clone();
+    Ok(Ctx {
+        caller,
+        cwd,
+        db: database(cli)?,
+    })
+}
+
+fn put(
+    cli: &Cli,
+    name: String,
+    body: PositionalText<Body>,
+    base: u32,
+) -> Result<logic::Note, MainError> {
+    let body = body.resolve(&mut Input::stdin())?;
+    let ctx = context(cli, cli.cwd()?)?;
+    Ok(logic::put(&ctx, PutInput { name, body, base })?)
+}
+
+/// Serves until SIGINT or SIGTERM. The server accepts connections and closes
+/// them; it exists to be discovered.
+fn serve(cli: &Cli, port: u16) -> Result<(), MainError> {
+    let db = database(cli)?;
+    // Creates the database and its directory, which the claim needs.
+    logic::DB.open(&db)?;
+    let claim = Claim::acquire(&db)?;
+    // Declared before the runtime, so it drops after it: the socket and the
+    // lock go only when the listener has stopped.
+    let mut bound = None;
+    let runtime = tokio::runtime::Builder::new_multi_thread()
+        .enable_all()
+        .build()
+        .map_err(MainError::Server)?;
+    runtime.block_on(async {
+        let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, port))
+            .await
+            .map_err(MainError::Server)?;
+        let address = listener
+            .local_addr()
+            .map_err(MainError::Server)?
+            .to_string();
+        tokio::spawn(async move {
+            loop {
+                // An accepted connection is closed at once. Accept fails
+                // transiently (out of descriptors); do not spin.
+                if listener.accept().await.is_err() {
+                    tokio::time::sleep(ACCEPT_RETRY).await;
+                }
+            }
+        });
+        let status = ServerStatus::current(
+            TOOL.version,
+            Address {
+                address: address.clone(),
+            },
+        );
+        let answerer = bound.insert(claim.bind()?).answerer(&status)?;
+        // Registered before the result tells a caller that it may send one.
+        let mut interrupt = signal(SignalKind::interrupt()).map_err(MainError::Server)?;
+        let mut terminate = signal(SignalKind::terminate()).map_err(MainError::Server)?;
+        tokio::spawn(answerer.run());
+        cli.emit(&Served {
+            address,
+            database: db.to_string_lossy().into_owned(),
+        })?;
+        tokio::select! {
+            _ = interrupt.recv() => {}
+            _ = terminate.recv() => {}
+        }
+        Ok(())
+    })
+}
+
+fn status(cli: &Cli) -> Result<Address, MainError> {
+    let db = database(cli)?;
+    match belay_discovery::query::<Address>(&db)? {
+        Some(status) => Ok(status.app),
+        None => Err(MainError::NoServer { db }),
+    }
+}
+
+/// Reads only: it neither creates nor migrates the database.
+fn doctor(cli: &Cli) -> Result<Diagnostics, MainError> {
+    let ctx = context(cli, cli.cwd()?)?;
+    let (format, reason) = cli.format();
+    Ok(Diagnostics {
+        role: Some(RoleReport {
+            role: ctx.caller.role_label,
+            reason: ctx.caller.role_reason,
+        }),
+        format: Some(FormatReport { format, reason }),
+        database: Some(logic::DB.report(&ctx.db)),
+        scope: Some(belay_git::detect(&ctx.cwd)?.report()),
+        server: Some(belay_discovery::report::<Address>(&ctx.db, |app| {
+            app.address.clone()
+        })),
+        ..Diagnostics::default()
+    })
+}
+
+/// The agent skill of this tool.
+pub(crate) fn skill() -> Skill<'static> {
+    Skill {
+        tool: &TOOL,
+        description: "Keep short notes with sample. A test tool for belay.",
+        template: include_str!("../skill/template.md"),
+        slots: &[("purpose", include_str!("../skill/purpose.md"))],
+        command: Root::command(),
+        specs: Command::specs(),
+        advice: &[],
+    }
+}

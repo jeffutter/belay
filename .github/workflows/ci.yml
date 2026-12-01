@@ -39,3 +39,33 @@ jobs:
       - run: nix develop -c cargo fetch --locked
       - run: nix develop -c scripts/check-core-deps.sh --self-test
       - run: nix develop -c scripts/check-public.sh --self-test
+
+  sample:
+    uses: ./.github/workflows/rust-ci.yml
+    with:
+      flake-dir: examples/sample
+    secrets:
+      CACHIX_AUTH_TOKEN: ${{ secrets.CACHIX_AUTH_TOKEN }}
+
+  # The sample with plain cargo, and the checks that build it from the work tree.
+  sample-cargo:
+    name: Sample with cargo (${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-latest]
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v7
+      - uses: cachix/install-nix-action@v31
+        with:
+          github_access_token: ${{ github.token }}
+      - uses: cachix/cachix-action@v17
+        with:
+          name: jeffutter
+          authToken: ${{ secrets.CACHIX_AUTH_TOKEN }}
+      - run: nix develop -c cargo build --locked --manifest-path examples/sample/Cargo.toml
+      - run: nix develop -c scripts/sample-current.sh
+      - run: nix develop -c scripts/sample-current.sh --self-test
+      - run: nix develop -c scripts/check-lints.sh
