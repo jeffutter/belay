@@ -1,0 +1,9 @@
+# The smallest tool that mkTool builds and checks, used by checks.mk-tool.
+[package]
+name = "fixture"
+version = "0.0.0"
+edition = "2024"
+license = "MIT"
+publish = false
+
+[workspace]
