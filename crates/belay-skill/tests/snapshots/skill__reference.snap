@@ -1,0 +1,81 @@
+---
+source: crates/belay-skill/tests/skill.rs
+expression: body(&file)
+---
+Pass long or Markdown text through standard input with a quoted heredoc, so the shell changes nothing:
+
+    demo <command> --<field>-file - <<'EOF'
+    Text with `backticks`, $(parentheses) and "quotes" arrives as written.
+    EOF
+
+Only one argument per call can read standard input. For several long fields, write each to a file and pass its `--<field>-file` flag.
+
+Global flags, accepted by every command:
+
+- `--db <DB>`: Database file (env SKILLT_DB)
+- `--json`: Print JSON (`SKILLT_FORMAT=json`)
+- `--text`: Print text (`SKILLT_FORMAT=text`)
+- `--role <ROLE>`: The caller's role (values: agent, human; env SKILLT_ROLE)
+- `--author <AUTHOR>`: Author name; defaults to the role name (env SKILLT_AUTHOR)
+- `--session <SESSION>`: Session label; falls back to CLAUDE_CODE_SESSION_ID (env SKILLT_SESSION)
+
+### `demo list [QUERY] [OPTIONS]`
+
+List tickets
+
+- `<QUERY>`: Words to search for
+- `--state <STATE>`: Only tickets in this state (values: open, closed; default open)
+- `--all`: Show closed tickets too
+- `-n <LIMIT>`: Rows to show (env SKILLT_LIMIT)
+- `--version <VERSION>`: A flag of the tool's own with the id `version`
+
+### `demo comment <ID> <BODY|--body-file <PATH>>`
+
+Comment on a ticket
+
+- `<ID>`: Ticket id (required)
+- `<BODY>`: Comment text
+- `--body-file <PATH>`: Read the body from a file, or `-` for stdin
+
+### `demo close [OPTIONS]`
+
+- `--every`: Close every ticket
+- `--tag <TAG>`: Close the tickets with this tag
+
+### `demo show <IDS>...`
+
+Show tickets
+
+- `<IDS>`: Ticket ids (required)
+
+### `demo criteria add <TEXT> [NOTES]...`
+
+Add a criterion
+
+- `<TEXT>` (required)
+- `<NOTES>`
+
+### `demo web status`
+
+Say whether the page is served
+
+### `demo remote [COMMAND]`
+
+List remotes
+
+### `demo remote add`
+
+Add a remote
+
+Exit codes:
+
+| Code | Name | Meaning | What to do |
+| --- | --- | --- | --- |
+| 0 |  | Success | Read the result on standard output. |
+| 1 | `failure` | Unexpected error, or a check that found problems | With an error, report it. With a result and no error, read the findings. |
+| 2 | `usage` | Malformed command line or request | Fix the command. Run it with --help. |
+| 3 | `not_found` | Missing target or no running server | Check the id, or start the server. |
+| 4 | `invalid`, `refused` | Content rejected, or a rule forbids the action | Read the message. Do not retry unchanged. |
+| 5 | `conflict` | Another writer got there first | Read the current state, merge, then retry. Do not drop the check that failed. |
+| 7 |  | Timed out, and a result is printed | Run the command again to keep waiting. |
+| 8 | `storage`, `busy` | Database, schema or file system error | Retry once if the code is busy. Otherwise report it. |

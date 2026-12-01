@@ -1,0 +1,22 @@
+[package]
+name = "belay-skill"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+
+[dependencies]
+belay-core.workspace = true
+# `env` is needed outside tests: the reference names each argument's variable.
+clap = { workspace = true, features = ["env"] }
+serde.workspace = true
+serde_json.workspace = true
+sha2.workspace = true
+shlex.workspace = true
+thiserror.workspace = true
+
+[dev-dependencies]
+belay-cli.workspace = true
+clap = { workspace = true, features = ["derive", "env"] }
+insta.workspace = true
+tempfile.workspace = true
