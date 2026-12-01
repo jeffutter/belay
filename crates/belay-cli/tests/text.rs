@@ -4,7 +4,7 @@ use std::path::PathBuf;
 
 use belay_cli::{
     ByteSource, Input, MIB, OptionalPositionalText, PositionalText, RepeatedText, Source, TextArg,
-    TextError, TextName, TitleFlag, TitlePositional, text_name,
+    TextError, TextName, TitleFlag, TitlePositional, text_name, usage_in_typed_order,
 };
 use belay_core::{Categorize, Category, ErrorBody};
 use clap::{Args, Command, CommandFactory, Parser, error::ErrorKind};
@@ -27,6 +27,7 @@ text_name!(Short, "short", "SHORT", "Short text", LIMIT);
 /// One command for each type, with the tiny-limit name `S` where limits are
 /// under test.
 #[derive(Debug, Parser)]
+#[command(name = "tool")]
 enum Cli {
     Arg {
         #[command(flatten)]
@@ -1003,4 +1004,90 @@ shared_name_panics! {
     role_is_not_a_text_name: Role, "role", RepeatedText;
     author_is_not_a_text_name: Author, "author", TitlePositional;
     session_is_not_a_text_name: Session, "session", TitleFlag;
+}
+
+/// The `Usage:` line of what the ordered `command` says instead of parsing
+/// `args`.
+fn usage_line(command: Command, args: &[&str]) -> String {
+    let said = usage_in_typed_order(command)
+        .try_get_matches_from([&["tool"], args].concat())
+        .expect_err(&format!("{args:?} parsed"))
+        .to_string();
+    said.lines()
+        .find(|line| line.starts_with("Usage: "))
+        .unwrap_or_else(|| panic!("{args:?}: {said}"))
+        .to_owned()
+}
+
+#[test]
+fn a_usage_line_lists_a_text_after_the_positionals_before_it() {
+    let typed = "Usage: tool positional [OPTIONS] <ID> <BODY|--body-file <PATH>>";
+    for args in [
+        &["positional", "--help"][..],
+        &["help", "positional"],
+        &["positional", "--bogus"],
+        &["positional", "1", "text", "--body-file", "path"],
+    ] {
+        assert_eq!(usage_line(Cli::command(), args), typed, "{args:?}");
+    }
+}
+
+#[test]
+fn a_usage_line_that_is_in_order_is_left_to_clap() {
+    let ordered = usage_in_typed_order(Cli::command());
+    for command in ordered.get_subcommands() {
+        assert_eq!(
+            command.get_overridden_usage().is_some(),
+            command.get_name() == "positional",
+            "{}",
+            command.get_name()
+        );
+    }
+    assert_eq!(
+        usage_line(Cli::command(), &["answer", "--help"]),
+        "Usage: tool answer [OPTIONS] <ID> [TEXT]"
+    );
+}
+
+/// A misordered command two levels down, among every other part of a line.
+#[derive(Debug, Parser)]
+#[command(name = "tool")]
+enum Nested {
+    #[command(subcommand)]
+    Comment(Comment),
+}
+
+#[derive(Debug, clap::Subcommand)]
+enum Comment {
+    Add {
+        id: String,
+        #[arg(long, required = true)]
+        kind: String,
+        #[command(flatten)]
+        body: PositionalText<Body>,
+        extra: Option<String>,
+    },
+    #[command(override_usage = "tool comment own")]
+    Own {
+        id: String,
+        #[command(flatten)]
+        body: PositionalText<Body>,
+    },
+}
+
+#[test]
+fn a_nested_usage_line_keeps_every_part() {
+    // Without an option to stand for, there is no `[OPTIONS]`.
+    assert_eq!(
+        usage_line(Nested::command(), &["comment", "add", "--help"]),
+        "Usage: tool comment add --kind <KIND> <ID> <BODY|--body-file <PATH>> [EXTRA]"
+    );
+}
+
+#[test]
+fn a_usage_line_of_the_tool_is_kept() {
+    assert_eq!(
+        usage_line(Nested::command(), &["comment", "own", "--help"]),
+        "Usage: tool comment own"
+    );
 }

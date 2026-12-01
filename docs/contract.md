@@ -49,7 +49,7 @@ Each error has a category, which fixes its code, its exit status and the HTTP st
 | `storage` | 8 | 500 |
 | `busy` | 8 | 503 |
 
-A command line that does not parse is a `usage` error in the same shape. `--help` and `--version` print to standard output and exit 0. A command group called without its subcommand exits 2. In the text format it prints the group's help on standard error. For a call that names no command at all, a tool can print its help on standard output and exit 2, as the sample does.
+A command line that does not parse is a `usage` error in the same shape. `--help` and `--version` print to standard output and exit 0. Usage lines, in help and in these errors, list positionals in the order they are typed, also where a flag can stand in for one. A command group called without its subcommand exits 2. In the text format it prints the group's help on standard error. For a call that names no command at all, a tool can print its help on standard output and exit 2, as the sample does.
 
 ## Results, status and warnings
 

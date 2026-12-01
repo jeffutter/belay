@@ -3,11 +3,16 @@
 use std::future::pending;
 use std::process::ExitCode;
 
-use belay_cli::{Cli, CliError, Parsed, args_from_process, env_from_process, run_async};
+use belay_cli::{
+    Cli, CliError, Input, MIB, Parsed, PositionalText, args_from_process, env_from_process,
+    run_async, text_name,
+};
 use belay_core::{Categorize, Category, Render, Report, Status, Style, ToolInfo, Warning};
 use clap::{Subcommand, ValueEnum};
 use serde::Serialize;
 use thiserror::Error;
+
+text_name!(Body, "body", "BODY", "Body text", MIB);
 
 #[derive(Subcommand, Debug)]
 pub enum Command {
@@ -38,6 +43,12 @@ pub enum Command {
     /// A group whose subcommand is required
     #[command(subcommand)]
     Group(Group),
+    /// Writes a text that follows an identifier
+    Note {
+        id: String,
+        #[command(flatten)]
+        body: PositionalText<Body>,
+    },
     /// Waits until it is interrupted
     Hang,
 }
@@ -221,6 +232,11 @@ fn dispatch(cli: Cli, command: Command) -> ExitCode {
                 warnings: Vec::new(),
             },
         ),
+        Command::Note { id, body } => {
+            let mut input = Input::stdin();
+            let text = body.resolve(&mut input);
+            cli.finish(text.map(|body| Json((id, body))))
+        }
         Command::Raw => done(cli, Raw(b"raw\x00\xff".to_vec())),
         Command::Big => done(
             cli,

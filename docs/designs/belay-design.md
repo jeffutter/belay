@@ -336,6 +336,7 @@ After each switch, run `skill --check` and compare each running server's version
 | Refusals by `get --out` move from exit 1 to 4 | cairn |
 | `submit -` and `edit -` refuse to read from a terminal | cairn |
 | An empty `--db`, `submit` path or `edit` path is rejected when parsed. Today an empty `--db` selects the default database. Callers that can pass one are updated | cairn |
+| A `--db`, `submit` path or `edit` path that is not UTF-8 is accepted. Today each is a usage error (exit 2) | cairn |
 | An empty `CAIRN_PROJECT` counts as unset, so a project is detected. `CAIRN_PROJECT=none` disables detection | cairn |
 | A database with an existing foreign key violation fails to upgrade and is left unchanged | scree, cairn |
 | Without `--db`, `<APP>_DB`, `XDG_DATA_HOME` and `HOME` the command fails with `storage` instead of using a relative directory | cairn |
@@ -350,6 +351,7 @@ After each switch, run `skill --check` and compare each running server's version
 | A `CAIRN_DB` that is not UTF-8 is used instead of rejected | cairn |
 | Server discovery lock, listen, query and bad reply errors move from exit 1 to 8. A second server for the same database still exits 1 | scree |
 | An unreadable working directory moves from exit 1 to 8 | scree |
+| Help changes: the shared flags have new help text and flags are listed in a new order. In scree, the `REASON`, `CRITERION`, `BODY`, `QUESTION` and `decision answer` `TEXT` positionals gain help, and the `edit --title` help starts "Ticket title" instead of "New title". In cairn, the `submit PATH` help says "html Bundle" instead of "an html Bundle" | scree, cairn |
 
 Files that depend on these include `~/.config/home-manager/modules/home/languages/ai/skills/maintainer-review/references/cairn.md` (retries without the revision check on exit 6), the scree ticket skills and loop workflows, the `ralph-scree` and `talus` extensions, both Herdr mods, cairn's `skill/workflow.md` and HTTP API clients, and both tools' skill prose and tests.
 

@@ -154,3 +154,16 @@ fn the_identity_variables_are_reported_as_variables() {
     assert_eq!(typed["role"], "human");
     assert_eq!(typed["role_reason"], "flag");
 }
+
+#[test]
+fn usage_lines_list_positionals_in_typed_order() {
+    let typed = "note [OPTIONS] <ID> <BODY|--body-file <PATH>>";
+    for args in [["note", "--help"], ["help", "note"]] {
+        let help = tool(&args);
+        assert!(help.out().contains(typed), "{args:?}: {}", help.out());
+    }
+    let message = tool(&["note", "--bogus"]).json_usage();
+    assert!(message.contains(typed), "{message}");
+    let note = tool(&["note", "BEL-1", "text"]);
+    assert_eq!(note.out_json(), json!(["BEL-1", "text"]));
+}

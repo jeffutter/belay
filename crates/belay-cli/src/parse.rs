@@ -14,7 +14,7 @@ use belay_core::{
 use clap::error::ErrorKind;
 
 use crate::output::{deliver, print_error};
-use crate::{CliError, Globals};
+use crate::{CliError, Globals, usage_in_typed_order};
 
 /// The root `clap` command of a tool.
 pub trait Parsed: clap::Parser {
@@ -64,7 +64,15 @@ impl Cli {
         let early = decide(flag("--json"), flag("--text"), tool, &env, env.stderr_tty)
             .map_or(Format::Json, |(format, _)| format);
 
-        let parsed = A::try_parse_from(args).map_err(|error| reject(&error, early))?;
+        // What `A::try_parse_from` does, over the command with its usage lines
+        // put in order.
+        let mut command = usage_in_typed_order(A::command());
+        let parsed = command
+            .try_get_matches_from_mut(args)
+            .and_then(|mut matches| {
+                A::from_arg_matches_mut(&mut matches).map_err(|error| error.format(&mut command))
+            })
+            .map_err(|error| reject(&error, early))?;
         let globals = parsed.globals();
         let settle = || -> Result<_, ResolveError> {
             let decide = |is_tty| decide(globals.json, globals.text, tool, &env, is_tty);

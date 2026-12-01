@@ -13,6 +13,7 @@ mod output;
 mod parse;
 mod run_async;
 mod text;
+mod usage;
 
 pub use global::{GlobalFlags, Globals, SharedArgs};
 pub use parse::{Cli, Parsed, args_from_process, clear_empty_vars, env_from_process};
@@ -21,3 +22,4 @@ pub use text::{
     ByteSource, Input, MIB, OptionalPositionalText, PositionalText, RepeatedText, Source, TextArg,
     TextError, TextName, TitleFlag, TitlePositional,
 };
+pub use usage::usage_in_typed_order;

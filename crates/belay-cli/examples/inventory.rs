@@ -4,6 +4,7 @@
 use std::env;
 use std::process::ExitCode;
 
+use belay_cli::usage_in_typed_order;
 use clap::error::ErrorKind;
 
 #[path = "../tests/inventory/cairn.rs"]
@@ -28,7 +29,7 @@ fn main() -> ExitCode {
         let end = line.iter().position(|arg| arg == "--");
         line.insert(end.unwrap_or(line.len()), "--help".into());
     }
-    match command.try_get_matches_from(line) {
+    match usage_in_typed_order(command).try_get_matches_from(line) {
         Err(error) if error.kind() == ErrorKind::DisplayHelp => {
             print!("{}", error.render());
             ExitCode::SUCCESS
