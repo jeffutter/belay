@@ -27,6 +27,8 @@ pub enum Command {
     Raw,
     /// Writes a large result
     Big,
+    /// Writes a large result after a wait that has finished
+    BigAfterWait,
     /// Fails with an error of one category
     Fail {
         #[arg(value_parser = category)]
@@ -50,7 +52,11 @@ pub enum Command {
         body: PositionalText<Body>,
     },
     /// Waits until it is interrupted
-    Hang,
+    Hang {
+        /// Completes another wait first
+        #[arg(long)]
+        after_a_run: bool,
+    },
 }
 
 #[derive(Subcommand, Debug)]
@@ -238,12 +244,11 @@ fn dispatch(cli: Cli, command: Command) -> ExitCode {
             cli.finish(text.map(|body| Json((id, body))))
         }
         Command::Raw => done(cli, Raw(b"raw\x00\xff".to_vec())),
-        Command::Big => done(
-            cli,
-            Big {
-                text: "x".repeat(1 << 20),
-            },
-        ),
+        Command::Big => done(cli, big()),
+        Command::BigAfterWait => {
+            let waited = run_async(async {});
+            cli.finish(waited.map(|()| big()))
+        }
         Command::Fail { category } => cli.finish(Err::<Raw, _>(Failed(category))),
         Command::Caller => {
             let caller = cli.caller().cloned();
@@ -268,7 +273,10 @@ fn dispatch(cli: Cli, command: Command) -> ExitCode {
             let db = db.map(|db| db.to_string_lossy().into_owned());
             done(cli, Json(Database { db }))
         }
-        Command::Hang => {
+        Command::Hang { after_a_run } => {
+            if after_a_run && let Err(error) = run_async(async {}) {
+                return cli.finish(Err::<Raw, _>(error));
+            }
             let waited = run_async(async {
                 // Printed from inside, so SIGINT is already handled when the
                 // test reads it.
@@ -278,6 +286,13 @@ fn dispatch(cli: Cli, command: Command) -> ExitCode {
             });
             cli.finish(waited.and_then(|result| result))
         }
+    }
+}
+
+/// A result larger than a pipe holds.
+fn big() -> Big {
+    Big {
+        text: "x".repeat(1 << 20),
     }
 }
 

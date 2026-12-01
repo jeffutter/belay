@@ -139,7 +139,8 @@ A command that takes content as raw bytes has a required `PATH` argument. `-` re
 This applies to a command that waits and runs through belay's runner.
 
 * While the command runs, SIGINT cancels it, and the process then ends by that signal. It does not print a result.
-* Ending can be delayed by blocking work that is still running. A second SIGINT during that delay does nothing.
+* Ending a cancelled command can be delayed by blocking work that is still running. A second SIGINT during that delay does nothing.
+* Once the command's work has finished without an interrupt, SIGINT ends the process by that signal at once. This includes the time the runner waits for remaining blocking work and the time the result is written.
 * SIGTERM keeps its default action.
 
 A server does not use the runner. It builds its own runtime and decides what its signals do. The sample's `serve` stops on SIGINT or SIGTERM and exits 0.
