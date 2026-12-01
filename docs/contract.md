@@ -1,0 +1,242 @@
+# The contract
+
+How a tool built on belay behaves toward its callers. `<PREFIX>` is the tool's environment variable prefix, such as `SAMPLE`, and `<name>` is the tool's name.
+
+Some of this holds only when the tool uses the matching part of belay as [Adopting belay](adopting.md) describes. A tool's own logic can break it.
+
+## Exit statuses
+
+| Status | Error codes | Meaning | What a caller should do |
+|---|---|---|---|
+| 0 | | Success | Read the result on standard output |
+| 1 | `failure` | Unexpected error, or a check that found problems | With an error, report it. With a result and no error, read the findings |
+| 2 | `usage` | Malformed command line or request | Fix the command. Run it with `--help` |
+| 3 | `not_found` | Missing target or no running server | Check the id, or start the server |
+| 4 | `invalid`, `refused` | Content rejected, or a rule forbids the action | Read the message. Do not retry unchanged |
+| 5 | `conflict` | Another writer got there first | Read the current state, merge, then retry. Do not drop the check that failed |
+| 6 | | Retired, never assigned | |
+| 7 | | Timed out, and a result is printed | Run the command again to keep waiting |
+| 8 | `storage`, `busy` | Database, schema or file system error | Retry once if the code is `busy`. Otherwise report it |
+
+Status 1 has two cases. A failed command writes an error and no result. A check that ran and found problems writes its result on standard output and no error.
+
+## Errors
+
+An error goes to standard error as one line. In the JSON format:
+
+```json
+{"error":{"code":"conflict","message":"note `plan` is at revision 1, not 0"}}
+```
+
+In the text format:
+
+```text
+error: note `plan` is at revision 1, not 0
+```
+
+The message is the error's text followed by the text of each of its causes, outermost first, joined with `: `. A message can span several lines, as the messages for a wrong command line do; the text form prints them as they are, and the JSON form escapes them.
+
+Each error has a category, which fixes its code, its exit status and the HTTP status for a web adapter:
+
+| Code | Exit | HTTP |
+|---|---|---|
+| `failure` | 1 | 500 |
+| `usage` | 2 | 400 |
+| `not_found` | 3 | 404 |
+| `invalid` | 4 | 422 |
+| `refused` | 4 | 422 |
+| `conflict` | 5 | 409 |
+| `storage` | 8 | 500 |
+| `busy` | 8 | 503 |
+
+A command line that does not parse is a `usage` error in the same shape. `--help` and `--version` print to standard output and exit 0. A command group called without its subcommand exits 2. In the text format it prints the group's help on standard error. For a call that names no command at all, a tool can print its help on standard output and exit 2, as the sample does.
+
+## Results, status and warnings
+
+A result goes to standard output. A command that produced a result ends with one of three statuses:
+
+| Result status | Exit |
+|---|---|
+| Done | 0 |
+| Findings: a check ran and found problems | 1 |
+| Timed out: a wait ran out of time | 7 |
+
+* In the JSON format the result is followed by a newline.
+* In the text format a newline is added if the text does not end with one. An empty text writes nothing.
+* A result that supplies raw bytes is written unchanged in both formats.
+* Text may be colored only when standard output is a terminal and `NO_COLOR` is unset or empty.
+
+A warning is something the caller should know that did not stop the command. It goes to standard error as `warning: <message>`, one for each warning, in both formats. The warnings of a result are written after the result. Warnings of a call that then fails come before the error, so the error is the last thing on standard error.
+
+When a reader closes a pipe, writing to that stream stops and nothing else changes: the exit status stays. Any other failure to write the result or a warning is a `storage` error with status 8, whatever status the result had. A result that cannot be serialized is a `failure` with status 1.
+
+## Role, author and session
+
+Identity exists only in a tool that names its human side, for example `human`. A tool with no such name has no `--role`, `--author` or `--session`, and reads none of the matching variables.
+
+Roles guard against mistakes. They are not a security boundary: any caller can pass `--role`.
+
+**Role** is the first of:
+
+1. `--role`, either `agent` or the tool's name for the human side
+2. `<PREFIX>_ROLE`, with the same two values
+3. `agent`, if an agent marker is set: `CLAUDECODE`, `AI_AGENT`, `CLAUDE_CODE_ENTRYPOINT` or `PI_CODING_AGENT`, whatever its value
+4. the human side, if standard input and standard output are both terminals
+5. `agent`
+
+On the command line, a `<PREFIX>_ROLE` with any other value is a `usage` error, even when `--role` is given.
+
+**Author** is the first of `--author`, `<PREFIX>_AUTHOR` and the name of the role.
+
+**Session** is the first of `--session`, `<PREFIX>_SESSION` and `CLAUDE_CODE_SESSION_ID`. It may be absent. belay records whether the session was named for this tool, by the flag or by the tool's variable.
+
+An empty `--author` or `--session` counts as absent. A variable that is set but empty counts as unset, markers included. A `<PREFIX>_AUTHOR` or `<PREFIX>_SESSION` that is not valid UTF-8 is a `usage` error on the command line, even when the flag is given.
+
+A command's record says whether it is limited to one role. The tool's logic enforces the limit.
+
+## Output format
+
+The format is `json` or `text`, the first of:
+
+1. `--json` or `--text`. Giving both is a `usage` error
+2. `<PREFIX>_FORMAT`, `json` or `text`. Any other value is a `usage` error. It is not read when a flag is given
+3. `json`, if an agent marker is set
+4. `text`, if the stream is a terminal
+5. `json`
+
+The role plays no part. The stream in step 4 is standard output for results and standard error for errors, so the two can differ. When the command line does not parse, or the format or identity cannot be worked out, the error follows the same order using standard error, and falls back to JSON if the format itself cannot be decided.
+
+## Shared flags
+
+`--db <DB>`, `--json` and `--text`, and in a tool with identity `--role`, `--author` and `--session`, are accepted at every command level. A value typed on the command line is used instead of the environment variable. An empty `<PREFIX>_` variable is removed at the start of the process, so it counts as unset.
+
+## Text input
+
+A long text argument takes its value from the command line, from a file or from standard input. Which of these a command offers depends on the argument:
+
+| Argument | Forms |
+|---|---|
+| Optional text | `--<field>` or `--<field>-file` |
+| Required text | positional or `--<field>-file` |
+| Optional positional text | positional or `--<field>-file` |
+| Repeated text | `--<field>` and `--<field>-file`, each any number of times, kept in command line order |
+| Title | positional, or `--<field>`. No file flag |
+
+* The value `-`, inline or as the path of a file flag, reads standard input.
+* Standard input can be read once in a call. A second argument that asks for it is a `usage` error.
+* Reading standard input from a terminal is refused with a `usage` error.
+* From standard input or a file, one final newline (`\n` or `\r\n`) is removed. Nothing else changes.
+* Empty input from standard input or a file, after that removal, is a `usage` error. An empty inline value is passed to the tool as it is.
+* Each text has a size limit in bytes, set by the tool. A longer text is `invalid`.
+* Text from standard input or a file that is not UTF-8 is `invalid`.
+* A file that cannot be read is a `usage` error that names the path.
+* An empty path, as in `--<field>-file ''`, is a `usage` error.
+
+A command that takes content as raw bytes has a required `PATH` argument. `-` reads standard input unchanged, which may be empty, up to the tool's limit, with the same refusal of a terminal and of a second read. Any other path is handed to the tool unchecked. An empty path is a `usage` error, as it is for `--db`.
+
+## Signals
+
+This applies to a command that waits and runs through belay's runner.
+
+* While the command runs, SIGINT cancels it, and the process then ends by that signal. It does not print a result.
+* Ending can be delayed by blocking work that is still running. A second SIGINT during that delay does nothing.
+* SIGTERM keeps its default action.
+
+A server does not use the runner. It builds its own runtime and decides what its signals do. The sample's `serve` stops on SIGINT or SIGTERM and exits 0.
+
+## Database
+
+### Path
+
+The database path is the first of:
+
+1. `--db`
+2. `<PREFIX>_DB`
+3. `$XDG_DATA_HOME/<name>/<name>.db`
+4. `$HOME/.local/share/<name>/<name>.db`
+
+An empty variable counts as unset, and `--db ''` is a `usage` error. If none of the four applies, the error is `storage`. A path from `--db` or a variable is used as given, and may hold bytes that are not UTF-8. A result that shows such a path replaces those bytes with U+FFFD, so the shown path cannot be passed back.
+
+### Opening for writing
+
+* The directory and the database are created if needed.
+* A database with a schema newer than the program supports is refused with a `storage` error before anything is written.
+* The connection waits 5 seconds for a locked database, then fails with `busy`. It uses WAL mode and enforces foreign keys.
+* An upgrade holds an exclusive lock on `<db>.migrate.lock`. Another process waits up to 30 seconds for it, then fails with `busy`. The lock file stays after the upgrade.
+* All missing schema steps run in one transaction. Foreign keys are checked after the last step. If a step fails or a row breaks a foreign key, nothing is upgraded. For foreign keys the error gives the number of rows, lists up to the first 10 and says how to see them all.
+* A write runs in a transaction that takes the write lock before its first statement.
+
+### Opening for reading
+
+A read-only open neither creates nor upgrades the database, so an older schema opens as it is. A newer one is refused. SQLite may still create the `-wal` and `-shm` files beside it. A tool's diagnostics use read-only access and report a database as missing, behind or newer than supported.
+
+## Git scope
+
+belay asks the `git` program which repository a directory belongs to. The answer is one of:
+
+* **none**
+* **checkout**, with the root of the checkout
+* **worktree**, with the root of the repository's main checkout and the path of this linked worktree
+
+Paths are canonical. A submodule is its own project, so inside it the scope is the submodule.
+
+The scope is **none** when git exits with a failure (for example outside a repository), inside a git directory, in a bare repository, and in a linked worktree whose main checkout git does not record: the git directory is not named `.git` and `core.worktree` is not set.
+
+For a linked worktree, `core.worktree` of the shared git directory names the root when it is set. Otherwise, a shared git directory named `.git` makes its parent directory the root. This also means:
+
+* A linked worktree of a bare repository whose directory is named `.git` is a **worktree** whose root is the parent of that directory, although nothing is checked out there. The bare directory and its parent are themselves **none**.
+* When `core.worktree` names a directory that does not exist, git cannot read the setting. The main checkout of that repository is **none**. A linked worktree treats the setting as unset: its root is the parent of a git directory named `.git`, and otherwise the scope is **none**.
+
+Failing to start git (it is not installed, or the directory is missing), a reported path that cannot be resolved, and a path that holds a newline are `storage` errors. Git inherits the environment, so `GIT_DIR` and `GIT_WORK_TREE` apply.
+
+## Server discovery
+
+A running server listens on the Unix socket `<db>.sock`, which both sides derive from the database path.
+
+**Ownership.** A server holds an exclusive lock on `<db>.sock.lock` for as long as it serves, so one database has at most one server. The system releases the lock when the process ends for any reason. The holder of the lock replaces a socket left at the path; anything there that is not a socket is left alone, and the server fails to start. The socket's mode is set to `0600` once it is bound. A server that stops normally removes the socket. The lock file is never removed. The directory of the database must exist.
+
+A second server for the same database fails with a `failure` error. A socket that cannot be set up, for example because its path is too long for the system, is a `storage` error.
+
+**Protocol.** One connection carries one request line and one reply line.
+
+* The only request is `status`. The reply is one flat JSON object: `version`, `pid` and the tool's own fields.
+* Any other request is answered with `{"error":"unknown request"}`.
+* The server reads at most 64 bytes of a request. A reply is at most 4096 bytes, not counting its newline.
+* Each side gives an exchange 2 seconds.
+
+**What a command concludes.** No server is running when there is no socket, nothing listens on it, or its path is too long to have been bound. Any other failure to connect, a failed or late exchange, and a reply that is too long or is not a status are `storage` errors.
+
+## Skill file
+
+The skill file tells an agent how to use the tool. The tool prints it, and can compare an installed copy with it.
+
+```text
+---
+name: <name>
+description: <one line>
+<name>_version: <version>
+hash: <SHA-256 of the body, in hexadecimal>
+---
+
+<body>
+```
+
+The file ends with one newline and is printed unchanged in both formats.
+
+The body is the tool's template with each `{{slot}}` replaced. Two slots are built in and, like every slot the tool defines, must be used: `reference` and `input`, which shows how to pass long text through a heredoc. The reference holds the global flags, then a section for each command that the tool's records put in the skill (usage line, description and arguments), then the exit table without status 6. A tool may replace the advice for a status.
+
+A check compares a file byte for byte and prints the path with its state:
+
+| State | Exit |
+|---|---|
+| `current` | 0 |
+| `different` | 1 |
+| `missing` | 1 |
+
+A file that exists and cannot be read is a `storage` error. Parts that do not fit together, such as an unused slot or a command without a record, are a `failure`.
+
+Known limits:
+
+* The reference lists global flags from the root command only. A global argument declared below the root appears nowhere.
+* The test helper that parses the commands shown in the prose stops reading a text as commands after a heredoc that is never closed.
+* The description is written into the header without quoting, so the tool must choose text that is valid there.

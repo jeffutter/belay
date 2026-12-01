@@ -1,0 +1,340 @@
+# Adopting belay
+
+How to build a tool on belay. [The contract](contract.md) says how the result behaves. [`examples/sample`](../examples/sample/src/main.rs) is a complete tool that does everything below.
+
+## 1. Add the crates
+
+Take the crates you need from one tag, the same for all of them:
+
+```toml
+[dependencies]
+belay-cli = { git = "https://github.com/jeffutter/belay", tag = "v0.1.0" }
+belay-core = { git = "https://github.com/jeffutter/belay", tag = "v0.1.0" }
+belay-skill = { git = "https://github.com/jeffutter/belay", tag = "v0.1.0" }
+clap = { version = "4.6", features = ["derive", "env"] }
+serde_json = "1"
+
+[dev-dependencies]
+belay-test = { git = "https://github.com/jeffutter/belay", tag = "v0.1.0" }
+```
+
+Add `belay-sqlite`, `belay-git` and `belay-discovery` the same way when the tool needs them. `belay-sqlite` re-exports `rusqlite`. The derives of `belay-macros` come through `belay-core`. belay declares Rust 1.89 as its minimum version and is written for Linux and macOS.
+
+## 2. Write `main` in order
+
+1. `unsafe { clear_empty_vars(TOOL.env_prefix) }`, as the first statement. It changes the process environment, so no other thread may exist yet.
+2. `Cli::parse` with `args_from_process()` and `env_from_process()`. On `Err`, return that status.
+3. Run the command, inside `run_async` if it waits.
+4. Return `cli.finish` of its result.
+
+```rust
+use std::process::ExitCode;
+
+use belay_cli::{Cli, Parsed, args_from_process, clear_empty_vars, env_from_process};
+use belay_core::{Render, Report, Status, Style, ToolInfo, Warning};
+use clap::{CommandFactory, Parser, Subcommand};
+
+const TOOL: ToolInfo = ToolInfo {
+    name: "mytool",
+    env_prefix: "MYTOOL",
+    human_role: Some("human"),
+    version: env!("CARGO_PKG_VERSION"),
+};
+
+// The same prefix and human name as in `TOOL`.
+belay_cli::global_args!("MYTOOL", human = "human");
+
+/// Say hello.
+#[derive(Parser)]
+#[command(name = "mytool", version)]
+struct Root {
+    #[command(flatten)]
+    global: GlobalArgs,
+    #[command(subcommand)]
+    command: Option<Command>,
+}
+
+impl Parsed for Root {
+    fn globals(&self) -> belay_cli::Globals {
+        self.global.values()
+    }
+}
+
+#[derive(Subcommand, belay_core::Specs)]
+enum Command {
+    /// Greet someone.
+    #[belay(reads)]
+    Greet { name: String },
+}
+
+struct Greeting(String);
+
+impl Report for Greeting {
+    fn status(&self) -> Status {
+        Status::Done
+    }
+
+    fn warnings(&self) -> &[Warning] {
+        &[]
+    }
+}
+
+impl Render for Greeting {
+    fn json(&self) -> serde_json::Result<String> {
+        serde_json::to_string(&self.0)
+    }
+
+    fn text(&self, _: &Style) -> String {
+        self.0.clone()
+    }
+
+    fn raw(&self) -> Option<&[u8]> {
+        None
+    }
+}
+
+fn main() -> ExitCode {
+    // SAFETY: first in `main`, so no other thread exists.
+    unsafe { clear_empty_vars(TOOL.env_prefix) };
+    let (cli, root) = match Cli::parse::<Root>(&TOOL, args_from_process(), env_from_process()) {
+        Ok(parsed) => parsed,
+        Err(status) => return status,
+    };
+    match root.command {
+        None => cli.help_as_usage(Root::command()),
+        Some(Command::Greet { name }) => {
+            let result: Result<_, belay_cli::CliError> = Ok(Greeting(format!("hello {name}")));
+            cli.finish(result)
+        }
+    }
+}
+```
+
+Set `human_role` to `None`, and leave `human = ...` out of `global_args!`, for a tool that does not tell its callers apart.
+
+`Cli` gives the command what the process knows: `cli.caller()`, `cli.globals()`, `cli.env()`, `cli.format()`, `cli.style()` and `cli.cwd()`. Pass these facts into the logic. `cli.emit` writes a result before the command ends, as a server does when it is ready, and `cli.warn` writes a warning before a failure.
+
+A command that waits runs inside `run_async`, which ends the process on SIGINT. A server builds its own runtime and handles its own signals, as `serve` in the sample does.
+
+## 3. Keep the logic separate and record each command
+
+Put command logic in its own module. It takes typed input and returns typed output, and does not parse arguments, print, exit, or read standard input, the environment or the working directory. Its error type implements `Categorize`, which picks the error code and exit status. An error's own text should not repeat its source, because belay appends the causes. See [`logic.rs`](../examples/sample/src/logic.rs).
+
+Derive `Specs` on the command enum. Each command gets a record:
+
+| Variant | `#[belay(...)]` |
+|---|---|
+| A command without subcommands | Required, with exactly one of `reads`, `writes`, `local` |
+| A group: `#[command(subcommand)]` on a newtype variant, or on its only named field when that is not an `Option` | None, or `hidden_from_skill` |
+| A variant with an `Option` subcommand field | Required, with exactly one of `reads`, `writes`, `local` |
+
+`local` is for a command that runs as a process on the caller's machine, such as a server or skill output. The optional keys are `mcp`, `needs_dir`, `human_only`, `agent_only` and `hidden_from_skill`.
+
+The derive rejects a required subcommand field next to other fields, `rename_all`, flattened, external and skipped subcommands, aliases, `id`, and the `#[clap]` and `#[structopt]` spellings. It sees only the enum, so it misses a subcommand declared inside the `Args` struct of a newtype variant, and builder settings that change whether a command runs by itself. Compare the records with the `clap` command tree in a test if you use either.
+
+A record only describes the rule. The logic must refuse the wrong role itself.
+
+## 4. Take long text through the text types
+
+Declare each long field once, then flatten the type that matches its forms:
+
+```rust
+use belay_cli::{Input, MIB, PositionalText, text_name};
+
+text_name!(Body, "body", "BODY", "The text, or `-` for stdin", MIB);
+
+#[derive(clap::Args)]
+struct Put {
+    #[command(flatten)]
+    body: PositionalText<Body>,
+}
+
+fn body(put: Put) -> Result<String, belay_cli::TextError> {
+    put.body.resolve(&mut Input::stdin())
+}
+```
+
+| Type | Forms | Gives |
+|---|---|---|
+| `TextArg` | `--<name>`, `--<name>-file` | `Option<String>` |
+| `PositionalText` | positional, `--<name>-file` | `String` |
+| `OptionalPositionalText` | positional, `--<name>-file` | `Option<String>` |
+| `RepeatedText` | `--<name>`, `--<name>-file`, repeatable | `Vec<String>` |
+| `TitlePositional` | positional | `String` |
+| `TitleFlag` | `--<name>` | `Option<String>` |
+| `ByteSource` | `PATH` positional | `Source`: bytes from standard input, or a path |
+
+`ByteSource` takes no `text_name!`, and its `resolve` takes the limit as an argument. A text name must not be the name of a shared flag. When a command has several of these, create one `Input` and pass it to each `resolve`, so that a second read of standard input is refused.
+
+## 5. Return results that report and render
+
+A result implements two traits. `Report` gives its status (`Done`, `Findings` or `TimedOut`) and its warnings. For a result that is always done and has no warnings, derive it:
+
+```rust
+#[derive(belay_core::Report)]
+#[report(done)]
+struct Saved {
+    id: u32,
+}
+```
+
+`Render` gives the JSON form, the text form and, optionally, raw bytes that replace both. `Diagnostics` in `belay-core` is a ready result for a `doctor` command. A long-running command can report to a `Progress`.
+
+## 6. Add a server, database and skill as needed
+
+* **Database:** describe the schema as a `belay_sqlite::Database`, resolve the path with `resolve_path`, and run every write through `belay_sqlite::write`.
+* **Git scope:** `belay_git::detect`.
+* **Server:** follow the order in the `belay-discovery` crate documentation: claim, bind your listeners, bind the socket, run the answerer, and drop the socket last. Clients use `query`.
+* **Skill:** build a `belay_skill::Skill` from a template and the command records, and give the tool the command `skill [--check <PATH>]`.
+
+## 7. Copy the lint list
+
+Copy [`crates/belay-cli/lints/clippy.toml`](../crates/belay-cli/lints/clippy.toml) to the tool's `clippy.toml`. You may add entries. It stops calls that bypass the adapter, such as `println!` and `std::env::var`. Allow one only where it is needed, with a written reason. When you update belay, add any new entries.
+
+## 8. Package with Nix
+
+`lib.mkTool` returns the package, the skill file and the checks of a tool. A flake that uses it:
+
+```nix
+{
+  inputs = {
+    nixpkgs.url = "github:NixOS/nixpkgs/nixpkgs-unstable";
+    flake-utils.url = "github:numtide/flake-utils";
+    rust-overlay = {
+      url = "github:oxalica/rust-overlay";
+      inputs.nixpkgs.follows = "nixpkgs";
+    };
+    crane.url = "github:ipetkov/crane";
+    # The same tag as the crates.
+    belay.url = "github:jeffutter/belay/v0.1.0";
+  };
+
+  outputs = { self, nixpkgs, flake-utils, rust-overlay, crane, belay }:
+    {
+      homeManagerModules.default = belay.lib.mkServiceModule {
+        inherit self;
+        optionName = "mytool";
+        pname = "mytool";
+        envPrefix = "MYTOOL";
+        subcommand = "serve";
+        defaultPort = 7979;
+        description = "mytool server";
+      };
+    }
+    // flake-utils.lib.eachDefaultSystem (system:
+      let
+        pkgs = import nixpkgs { inherit system; overlays = [ (import rust-overlay) ]; };
+        craneLib = (crane.mkLib pkgs).overrideToolchain (p: p.rust-bin.stable.latest.default);
+        tool = belay.lib.mkTool {
+          inherit pkgs craneLib;
+          src = pkgs.lib.fileset.toSource { root = ./.; fileset = ./.; };
+          pname = "mytool";
+          clippyToml = ./clippy.toml;
+          nativeCheckInputs = [ pkgs.git ];
+        };
+      in
+      {
+        packages = {
+          default = tool.package;
+          inherit (tool) skill;
+        };
+        inherit (tool) checks;
+      });
+}
+```
+
+`src` must hold everything the build reads, including `clippy.toml` and the skill template. Leave out the service module if the tool has no server.
+
+| `mkTool` argument | Default | Meaning |
+|---|---|---|
+| `pkgs`, `craneLib`, `src`, `pname`, `clippyToml` | required | |
+| `binary` | `pname` | Must accept `skill` and `skill --check <PATH>` |
+| `commonArgs` | `{ }` | crane arguments. `nativeBuildInputs` and `buildInputs` are appended to the defaults; every other key replaces the default |
+| `clippyExtraArgs` | `--all-targets -- -D warnings` | |
+| `nextestExtraArgs` | empty | |
+| `nativeCheckInputs` | `[ ]` | Programs the tests need. This argument sets them for the `nextest` check |
+| `extraChecks` | `{ }` | Merged into `checks` |
+
+It returns `package`, `skill` (a directory with `SKILL.md`) and `checks`: `build`, `clippy`, `fmt`, `lints` (the lint list is complete), `nextest` and `skill`.
+
+`lib.mkServiceModule` returns a Home Manager module that runs `<binary> <subcommand> --port <port>` as a systemd user service on Linux or a launchd agent on macOS.
+
+| Argument | Default |
+|---|---|
+| `self`, `optionName`, `pname`, `envPrefix`, `subcommand`, `defaultPort`, `description` | required |
+| `binary` | `pname` |
+| `logName` | `optionName`; names the log files on macOS |
+| `restartSec` | `null`; used on Linux |
+| `path` | none; a function from `pkgs` to the packages the server runs by name |
+
+The module defines `services.<optionName>` with `enable`, `package` (default: the flake's default package), `port` and `extraArgs`. It sets `<PREFIX>_DB` to `<XDG data home>/<pname>/<pname>.db`, so `pname` must be the tool's name for the server and the command line to find the same database.
+
+`scripts/sample-current.sh` in belay's repository is for belay's own sample. A tool does not need it.
+
+## 9. Use the workflows
+
+Pin each reusable workflow by commit hash.
+
+```yaml
+permissions:
+  contents: read
+
+jobs:
+  ci:
+    uses: jeffutter/belay/.github/workflows/rust-ci.yml@<commit>
+    with:
+      cachix-name: <your cache>
+    secrets:
+      CACHIX_AUTH_TOKEN: ${{ secrets.CACHIX_AUTH_TOKEN }}
+```
+
+Every input below is optional unless marked. `cachix-name` is the Cachix cache to use and defaults to `jeffutter`, so set your own. The `CACHIX_AUTH_TOKEN` secret is optional.
+
+| Workflow | Inputs (default) | Caller permissions |
+|---|---|---|
+| `rust-ci.yml`: `nix flake check`, and `nix build` | `flake-dir` (`.`), `build` (`true`), `os` (`'["ubuntu-latest","macos-latest"]'`), `cachix-name` | `contents: read` |
+| `rust-audit.yml`: audit of `Cargo.lock` | `working-directory` (`.`). No secret and no `cachix-name` | `contents: read`, `checks: write` |
+| `rust-release.yml`: build and package for x86_64 Linux and aarch64 macOS | `binary` (required), `manifest-dir` (`.`), `flake-dir` (`.`), `env-command` (empty; prints `NAME=value` lines for the cargo build), `publish` (`true`), `cachix-name` | `contents: write` to publish, else `contents: read` |
+
+The release workflow runs `nix build` and `nix flake check`, then builds with `cargo build --release --locked`. With `publish: true` it attaches the archives and checksums to a GitHub release, so call it for a tag. With `publish: false` it uploads them as workflow artifacts.
+
+## 10. Test the binary
+
+`check_binary` runs the built tool and checks what every tool shares: how it reports a parse error, how it chooses between text and JSON, and how it prints and checks its skill.
+
+```rust
+use std::path::Path;
+
+use belay_core::ToolInfo;
+use belay_test::{Binary, check_binary};
+
+const TOOL: ToolInfo = ToolInfo {
+    name: "mytool",
+    env_prefix: "MYTOOL",
+    human_role: Some("human"),
+    version: env!("CARGO_PKG_VERSION"),
+};
+
+#[test]
+fn the_binary_meets_the_shared_contract() {
+    check_binary(Binary {
+        path: Path::new(env!("CARGO_BIN_EXE_mytool")),
+        tool: &TOOL,
+        // Succeeds on an empty database and prints a result.
+        ok: &["greet", "you"],
+        // Does not parse.
+        bad: &["--nope"],
+    });
+}
+```
+
+It needs the tool to have `skill [--check <PATH>]`, and it needs pseudo-terminals.
+
+It cannot set up your tool's data, so write these tests yourself, with `assert_error` and `assert_status`. [`contract.rs`](../examples/sample/tests/contract.rs) shows each:
+
+* **Conflict:** a write from an old revision fails with `conflict` and changes nothing.
+* **Refusal:** a forbidden action fails with `refused` and changes nothing.
+* **Timeout:** a wait that runs out prints its result and ends with status 7.
+* **Roles:** every command whose record limits it to one role refuses the other. Driving the test from `Command::specs()` makes a new limited command fail the test until it is covered.
+
+Also call `belay_skill::testing::assert_prose_parses` on the skill, so that the commands in its prose stay valid. Isolate the tests from the caller's environment: tests run inside an agent session see the agent markers.

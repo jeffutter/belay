@@ -1,0 +1,5 @@
+shared-version = true
+publish = false
+push = false
+tag-name = "v{{version}}"
+allow-branch = ["main"]
