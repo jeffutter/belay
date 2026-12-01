@@ -74,7 +74,7 @@ enum Expect {
     Reject,
 }
 
-/// The differences from the pinned tools that the phase 1 plan allows.
+/// The allowed differences from the pinned tools.
 const DIFFERENCES: [&str; 9] = [
     "file-flag",
     "hyphen",
@@ -330,8 +330,7 @@ fn coverage_reports_records_that_differ_from_the_tree() {
     );
 }
 
-/// The scree record table of the phase 1 plan: the commands of each row and the
-/// row's keys.
+/// scree's expected records: the commands of each row and the row's keys.
 const SCREE_RECORDS: &[(&str, &str)] = &[
     ("show, web status", "reads"),
     ("export", "reads dir"),
@@ -353,7 +352,7 @@ const SCREE_RECORDS: &[(&str, &str)] = &[
     ("skill", "local dir hidden"),
 ];
 
-/// The cairn record table of the phase 1 plan, as [`SCREE_RECORDS`].
+/// cairn's expected records, as [`SCREE_RECORDS`].
 const CAIRN_RECORDS: &[(&str, &str)] = &[
     ("view, status, outline, embeds", "reads"),
     ("list, comment list", "reads dir"),
@@ -366,7 +365,7 @@ const CAIRN_RECORDS: &[(&str, &str)] = &[
     ("skill", "local dir hidden"),
 ];
 
-/// Compares records with a table of the plan. No command is offered over MCP.
+/// Compares records with a table. No command is offered over MCP.
 fn assert_records(specs: Vec<CommandSpec>, table: &[(&str, &str)], count: usize) {
     let mut expected = Vec::new();
     for (commands, keys) in table {
@@ -409,12 +408,12 @@ fn assert_records(specs: Vec<CommandSpec>, table: &[(&str, &str)], count: usize)
 }
 
 #[test]
-fn scree_records_are_the_plan_table() {
+fn scree_records_match_the_table() {
     assert_records(scree::specs(), SCREE_RECORDS, 42);
 }
 
 #[test]
-fn cairn_records_are_the_plan_table() {
+fn cairn_records_match_the_table() {
     assert_records(cairn::specs(), CAIRN_RECORDS, 15);
 }
 

@@ -1,0 +1,41 @@
+name: CI # Continuous Integration
+
+on:
+  push:
+    branches:
+      - main
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  # The root flake has no default package, so there is nothing to `nix build`.
+  check:
+    uses: ./.github/workflows/rust-ci.yml
+    with:
+      build: false
+    secrets:
+      CACHIX_AUTH_TOKEN: ${{ secrets.CACHIX_AUTH_TOKEN }}
+
+  scripts:
+    name: Scripts (${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-latest]
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v7
+      - uses: cachix/install-nix-action@v31
+        with:
+          github_access_token: ${{ github.token }}
+      - uses: cachix/cachix-action@v17
+        with:
+          name: jeffutter
+          authToken: ${{ secrets.CACHIX_AUTH_TOKEN }}
+      # check-core-deps.sh runs cargo offline.
+      - run: nix develop -c cargo fetch --locked
+      - run: nix develop -c scripts/check-core-deps.sh --self-test
+      - run: nix develop -c scripts/check-public.sh --self-test

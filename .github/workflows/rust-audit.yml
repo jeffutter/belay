@@ -1,0 +1,27 @@
+name: Rust security audit
+
+# The caller grants `contents: read` and `checks: write`. Callers pin this file
+# by commit hash.
+on:
+  workflow_call:
+    inputs:
+      working-directory:
+        description: Directory that holds Cargo.lock
+        type: string
+        default: .
+
+jobs:
+  audit:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v7
+      - name: Install Rust toolchain
+        uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: ${{ inputs.working-directory }}
+      - uses: rustsec/audit-check@v2
+        with:
+          token: ${{ github.token }}
+          working-directory: ${{ inputs.working-directory }}

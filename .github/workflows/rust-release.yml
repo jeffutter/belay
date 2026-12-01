@@ -1,0 +1,128 @@
+name: Rust release
+
+# Builds and packages one binary for Linux and macOS. The caller grants
+# `contents: write` to publish a release, `contents: read` otherwise. Callers pin
+# this file by commit hash.
+on:
+  workflow_call:
+    inputs:
+      binary:
+        description: Name of the binary to package
+        type: string
+        required: true
+      manifest-dir:
+        description: Directory of the Cargo workspace, relative to the repository root
+        type: string
+        default: .
+      flake-dir:
+        description: Directory of the flake, relative to the repository root
+        type: string
+        default: .
+      env-command:
+        description: Command that prints NAME=value lines to set for the cargo build
+        type: string
+        default: ''
+      publish:
+        description: Attach the archives to a GitHub release, else upload them as workflow artifacts
+        type: boolean
+        default: true
+      cachix-name:
+        type: string
+        default: jeffutter
+    secrets:
+      CACHIX_AUTH_TOKEN:
+        required: false
+
+jobs:
+  publish:
+    name: Publishing for ${{ matrix.job.os-name }}-${{ matrix.job.architecture }}
+    runs-on: ${{ matrix.job.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        job:
+          - os: ubuntu-latest
+            os-name: linux
+            target: x86_64-unknown-linux-gnu
+            architecture: x86_64
+          - os: macos-latest
+            os-name: macos
+            target: aarch64-apple-darwin
+            architecture: aarch64
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v7
+      - uses: cachix/install-nix-action@v31
+        with:
+          github_access_token: ${{ github.token }}
+      - uses: cachix/cachix-action@v17
+        with:
+          name: ${{ inputs.cachix-name }}
+          authToken: ${{ secrets.CACHIX_AUTH_TOKEN }}
+
+      # Verify and push the Nix build to the cache first.
+      - run: nix build --accept-flake-config "./$FLAKE_DIR"
+        env:
+          FLAKE_DIR: ${{ inputs.flake-dir }}
+      - run: nix flake check --accept-flake-config "./$FLAKE_DIR"
+        env:
+          FLAKE_DIR: ${{ inputs.flake-dir }}
+
+      # The release tarball is built with plain cargo so the binary links against
+      # the runner's system libraries, not /nix/store.
+      - name: Set the build environment
+        if: inputs.env-command != ''
+        shell: bash
+        run: bash -c "$ENV_COMMAND" >> "$GITHUB_ENV"
+        env:
+          ENV_COMMAND: ${{ inputs.env-command }}
+      - name: Install Rust toolchain
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: ${{ matrix.job.target }}
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: ${{ inputs.manifest-dir }}
+      - name: Cargo build
+        shell: bash
+        run: cargo build --release --locked --target "$TARGET" --manifest-path "$MANIFEST_DIR/Cargo.toml"
+        env:
+          TARGET: ${{ matrix.job.target }}
+          MANIFEST_DIR: ${{ inputs.manifest-dir }}
+
+      - name: Packaging final binary
+        id: package
+        shell: bash
+        run: |
+          cd "$MANIFEST_DIR/target/$TARGET/release"
+          strip "$BINARY"
+          name="$BINARY-${REF_NAME//\//-}-$PLATFORM"
+          tar czvf "$name.tar.gz" "$BINARY"
+          shasum -a 256 "$name.tar.gz" > "$name.sha256"
+          echo "archive=$PWD/$name.tar.gz" >> "$GITHUB_OUTPUT"
+          echo "checksum=$PWD/$name.sha256" >> "$GITHUB_OUTPUT"
+        env:
+          BINARY: ${{ inputs.binary }}
+          MANIFEST_DIR: ${{ inputs.manifest-dir }}
+          TARGET: ${{ matrix.job.target }}
+          PLATFORM: ${{ matrix.job.os-name }}-${{ matrix.job.architecture }}
+          REF_NAME: ${{ github.ref_name }}
+
+      - name: Releasing assets
+        if: inputs.publish
+        uses: softprops/action-gh-release@v3
+        with:
+          files: |
+            ${{ steps.package.outputs.archive }}
+            ${{ steps.package.outputs.checksum }}
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+      - name: Uploading the workflow artifact
+        if: ${{ !inputs.publish }}
+        uses: actions/upload-artifact@v4
+        with:
+          name: ${{ inputs.binary }}-${{ matrix.job.os-name }}-${{ matrix.job.architecture }}
+          path: |
+            ${{ steps.package.outputs.archive }}
+            ${{ steps.package.outputs.checksum }}
