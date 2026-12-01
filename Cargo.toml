@@ -4,6 +4,7 @@ members = [
     "crates/belay-core",
     "crates/belay-macros",
     "crates/belay-cli",
+    "crates/belay-sqlite",
 ]
 
 [workspace.package]
@@ -15,14 +16,18 @@ license = "MIT"
 [workspace.dependencies]
 belay-core = { path = "crates/belay-core" }
 belay-macros = { path = "crates/belay-macros" }
+belay-sqlite = { path = "crates/belay-sqlite" }
 clap = "4.6"
 heck = "0.5"
 proc-macro2 = "1"
 quote = "1"
+rusqlite = { version = "0.43", features = ["bundled", "functions", "blob"] }
+rusqlite_migration = "2.9"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 signal-hook = { version = "0.4", default-features = false }
 syn = "2"
+tempfile = "3"
 thiserror = "2"
 tokio = "1"
 trybuild = "1"
