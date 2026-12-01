@@ -6,6 +6,7 @@ members = [
     "crates/belay-cli",
     "crates/belay-sqlite",
     "crates/belay-git",
+    "crates/belay-discovery",
 ]
 
 [workspace.package]
@@ -16,6 +17,7 @@ license = "MIT"
 
 [workspace.dependencies]
 belay-core = { path = "crates/belay-core" }
+belay-discovery = { path = "crates/belay-discovery" }
 belay-git = { path = "crates/belay-git" }
 belay-macros = { path = "crates/belay-macros" }
 belay-sqlite = { path = "crates/belay-sqlite" }
