@@ -1,0 +1,13 @@
+[package]
+name = "belay-test"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+
+[dependencies]
+belay-core.workspace = true
+rustix = { workspace = true, features = ["fs"] }
+rustix-openpty.workspace = true
+serde_json.workspace = true
+tempfile.workspace = true
