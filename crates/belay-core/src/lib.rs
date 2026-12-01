@@ -25,5 +25,7 @@ pub use render::{Render, Style};
 pub use report::{Report, Status, Warning};
 pub use spec::{CommandSpec, RolesAllowed, Specs};
 
+// The derive for the [`Report`] trait; derive and trait share the name.
+pub use belay_macros::Report;
 // The derive for the [`Specs`] trait; derive and trait share the name.
 pub use belay_macros::Specs;

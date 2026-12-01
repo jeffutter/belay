@@ -1,0 +1,17 @@
+error: #[derive(Report)] accepts exactly one #[report(done)]; implement belay_core::Report by hand
+ --> tests/ui/report_missing.rs:2:8
+  |
+2 | struct Plain;
+  |        ^^^^^
+
+error: #[derive(Report)] accepts exactly one #[report(done)]; implement belay_core::Report by hand
+ --> tests/ui/report_missing.rs:5:6
+  |
+5 | enum Outcome {
+  |      ^^^^^^^
+
+error: #[derive(Report)] accepts exactly one #[report(done)]; implement belay_core::Report by hand
+  --> tests/ui/report_missing.rs:11:6
+   |
+11 | enum OnVariantOnly {
+   |      ^^^^^^^^^^^^^

@@ -1,0 +1,35 @@
+error: #[derive(Report)] accepts exactly one #[report(done)]; implement belay_core::Report by hand
+ --> tests/ui/report_twice.rs:3:1
+  |
+3 | #[report(done)]
+  | ^^^^^^^^^^^^^^^
+
+error: #[derive(Report)] accepts exactly one #[report(done)]; implement belay_core::Report by hand
+ --> tests/ui/report_twice.rs:7:1
+  |
+7 | #[report(done, done)]
+  | ^^^^^^^^^^^^^^^^^^^^^
+
+error: #[derive(Report)] accepts exactly one #[report(done)]; implement belay_core::Report by hand
+  --> tests/ui/report_twice.rs:13:5
+   |
+13 |     #[report(done)]
+   |     ^^^^^^^^^^^^^^^
+
+error: #[derive(Report)] accepts exactly one #[report(done)]; implement belay_core::Report by hand
+  --> tests/ui/report_twice.rs:20:5
+   |
+20 |     #[report(done)]
+   |     ^^^^^^^^^^^^^^^
+
+error: #[derive(Report)] accepts exactly one #[report(done)]; implement belay_core::Report by hand
+  --> tests/ui/report_twice.rs:27:13
+   |
+27 |     Created(#[report(done)] u32),
+   |             ^^^^^^^^^^^^^^^
+
+error: `Report` can only be derived for a struct or an enum
+  --> tests/ui/report_twice.rs:33:7
+   |
+33 | union Bits {
+   |       ^^^^

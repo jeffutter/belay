@@ -1,0 +1,35 @@
+error: #[derive(Report)] accepts exactly one #[report(done)]; implement belay_core::Report by hand
+ --> tests/ui/report_other_key.rs:2:1
+  |
+2 | #[report(findings)]
+  | ^^^^^^^^^^^^^^^^^^^
+
+error: #[derive(Report)] accepts exactly one #[report(done)]; implement belay_core::Report by hand
+ --> tests/ui/report_other_key.rs:6:1
+  |
+6 | #[report]
+  | ^^^^^^^^^
+
+error: #[derive(Report)] accepts exactly one #[report(done)]; implement belay_core::Report by hand
+  --> tests/ui/report_other_key.rs:10:1
+   |
+10 | #[report()]
+   | ^^^^^^^^^^^
+
+error: #[derive(Report)] accepts exactly one #[report(done)]; implement belay_core::Report by hand
+  --> tests/ui/report_other_key.rs:14:1
+   |
+14 | #[report = "done"]
+   | ^^^^^^^^^^^^^^^^^^
+
+error: #[derive(Report)] accepts exactly one #[report(done)]; implement belay_core::Report by hand
+  --> tests/ui/report_other_key.rs:18:1
+   |
+18 | #[report(done = true)]
+   | ^^^^^^^^^^^^^^^^^^^^^^
+
+error: #[derive(Report)] accepts exactly one #[report(done)]; implement belay_core::Report by hand
+  --> tests/ui/report_other_key.rs:22:1
+   |
+22 | #[report(done,)]
+   | ^^^^^^^^^^^^^^^^

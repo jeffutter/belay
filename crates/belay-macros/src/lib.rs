@@ -1,5 +1,6 @@
 //! Derive macros for belay.
 
+mod report;
 mod specs;
 
 use proc_macro::TokenStream;
@@ -35,6 +36,22 @@ use syn::{DeriveInput, parse_macro_input};
 pub fn derive_specs(input: TokenStream) -> TokenStream {
     let input = parse_macro_input!(input as DeriveInput);
     specs::derive(&input)
+        .unwrap_or_else(syn::Error::into_compile_error)
+        .into()
+}
+
+/// Derives `belay_core::Report` for a struct or an enum that always ends well:
+/// status `Done`, no warnings. Use it through `belay_core::Report`.
+///
+/// The type needs exactly one `#[report(done)]`, on the type itself. Any other
+/// `report` attribute, on the type, a variant or a field, is a build error. For
+/// another status or for warnings, implement the trait by hand.
+///
+/// Type parameters get no added bounds.
+#[proc_macro_derive(Report, attributes(report))]
+pub fn derive_report(input: TokenStream) -> TokenStream {
+    let input = parse_macro_input!(input as DeriveInput);
+    report::derive(&input)
         .unwrap_or_else(syn::Error::into_compile_error)
         .into()
 }
