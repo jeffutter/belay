@@ -76,6 +76,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "belay-git"
+version = "0.1.0"
+dependencies = [
+ "belay-core",
+ "tempfile",
+ "thiserror",
+]
+
+[[package]]
 name = "belay-macros"
 version = "0.1.0"
 dependencies = [

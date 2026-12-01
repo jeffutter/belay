@@ -27,6 +27,7 @@
             # One rust-overlay toolchain for rustc, cargo, rustfmt and clippy.
             pkgs.rust-bin.stable.latest.default
             pkgs.cargo-nextest
+            pkgs.git
             pkgs.jq
           ];
         };
