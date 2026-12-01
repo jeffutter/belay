@@ -58,5 +58,5 @@ A tool, the sample included, keeps its command logic apart from its command line
 ## Releases
 
 * `release.toml` configures `cargo release`: one version for all crates, one tag `v<version>`, releases from `main` only, nothing published to crates.io and no automatic push. `nix develop -c cargo release patch` is a dry run; it changes nothing without `--execute`.
-* A version bump also changes the lock files. While the sample uses path dependencies, check that `examples/sample/Cargo.lock` follows.
+* A version bump also changes the lock files. `cargo release` updates the root `Cargo.lock` only. While the sample uses path dependencies, a bump leaves `examples/sample/Cargo.lock` behind and a `--locked` build of the sample fails. Run `nix develop -c cargo build --manifest-path examples/sample/Cargo.toml` and commit the lock file.
 * A new top-level path that is meant to be public needs an entry in `allowed` in `scripts/check-public.sh`.
