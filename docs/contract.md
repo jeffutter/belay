@@ -12,7 +12,7 @@ belay guarantees a rule only when the tool uses the matching part of belay, as [
 | 1 | `failure` | Unexpected error, or a check that found problems | With an error, report it. With a result and no error, read the findings |
 | 2 | `usage` | Malformed command line or request | Fix the command. Run it with `--help` |
 | 3 | `not_found` | Missing target or no running server | Check the id, or start the server |
-| 4 | `invalid`, `refused` | Content rejected, or a rule forbids the action | Read the message. Do not retry unchanged |
+| 4 | `invalid`, `refused` | Content the tool rejected, or an action its rules block | Read the message. Do not retry unchanged |
 | 5 | `conflict` | Another writer got there first | Read the current state, merge, then retry. Do not drop the check that failed |
 | 6 | | Unused | |
 | 7 | | Timed out, and a result is printed | Run the command again to keep waiting |
@@ -34,7 +34,7 @@ In the text format:
 error: note `plan` is at revision 1, not 0
 ```
 
-The message is the error's text followed by the text of each of its causes, outermost first, joined with `: `. A message can span several lines, as the messages for a wrong command line do; the text form prints them as they are, and the JSON form escapes them.
+The message is the error's text followed by the text of each of its causes, outermost first, joined with `: `. A message can span more than one line, as the messages for a wrong command line do. The text form prints those lines as they are. The JSON form escapes each newline.
 
 Each error has a category, which fixes its code, its exit status and the HTTP status for a web adapter:
 
@@ -49,7 +49,7 @@ Each error has a category, which fixes its code, its exit status and the HTTP st
 | `storage` | 8 | 500 |
 | `busy` | 8 | 503 |
 
-A command line that does not parse is a `usage` error in the same shape. `--help` and `--version` print to standard output and exit 0. Usage lines, in help and in these errors, list positionals in the order they are typed, also where a flag can stand in for one. A command group called without its subcommand exits 2. In the text format it prints the group's help on standard error. For a call that names no command at all, a tool can print its help on standard output and exit 2, as the sample does.
+A command line that does not parse is a `usage` error in the same shape. `--help` and `--version` print to standard output and exit 0. Usage lines, in help and in these errors, list the positional arguments in the order they are typed, including the case where a flag replaces one. A command group called without its subcommand exits 2. In the text format it prints the group's help on standard error. For a call that doesn't specify a command at all, a tool can print its help on standard output and exit 2, as the sample does.
 
 ## Results, status and warnings
 
@@ -62,7 +62,7 @@ A result goes to standard output. A command that produced a result ends with one
 | Timed out: a wait ran out of time | 7 |
 
 * In the JSON format the result is followed by a newline.
-* In the text format a newline is added if the text does not end with one. An empty text writes nothing.
+* In the text format a newline is added if the text does not end with one. An empty text doesn't write anything.
 * A result that supplies raw bytes is written unchanged in both formats.
 * Text may be colored only when standard output is a terminal and `NO_COLOR` is unset or empty.
 
@@ -72,7 +72,7 @@ When a reader closes a pipe, writing to that stream stops and nothing else chang
 
 ## Role, author and session
 
-Identity exists only in a tool that names its human side, for example `human`. A tool with no such name has no `--role`, `--author` or `--session`, and reads none of the matching variables.
+Identity needs a declared human role, such as `human`. Without it the tool has no `--role`, `--author` or `--session`, and it reads none of the matching variables.
 
 Roles guard against mistakes. They are not a security boundary: any caller can pass `--role`.
 
@@ -127,18 +127,18 @@ A long text argument takes its value from the command line, from a file or from 
 * The value `-`, inline or as the path of a file flag, reads standard input.
 * Standard input can be read once in a call. A second argument that asks for it is a `usage` error.
 * Reading standard input from a terminal is refused with a `usage` error.
-* From standard input or a file, one final newline (`\n` or `\r\n`) is removed. Nothing else changes.
+* From standard input or a file, one final newline (`\n` or `\r\n`) comes off the end. The rest of the text arrives unchanged.
 * Empty input from standard input or a file, after that removal, is a `usage` error. An empty inline value is passed to the tool as it is.
 * Each text has a size limit in bytes, set by the tool. A longer text is `invalid`.
 * Text from standard input or a file that is not UTF-8 is `invalid`.
-* A file that cannot be read is a `usage` error that names the path.
+* A file that cannot be read is a `usage` error whose message carries the path.
 * An empty path, as in `--<field>-file ''`, is a `usage` error.
 
-A command that takes content as raw bytes has a required `PATH` argument. `-` reads standard input unchanged, which may be empty, up to the tool's limit, with the same refusal of a terminal and of a second read. Any other path is handed to the tool unchecked. An empty path is a `usage` error, as it is for `--db`. A tool can ask whether the caller named `-`, and can name the path in a message, without reading anything, so that a misuse of standard input is refused before the stream is drained.
+A command that takes content as raw bytes has a required `PATH` argument. `-` reads standard input unchanged. The bytes may be empty, up to the tool's limit. Reading from a terminal is refused, as is a second read in the same call. Any other path is handed to the tool unchecked. An empty path is a `usage` error, as it is for `--db`. Before it reads, a command checks what the argument points at: `is_stdin` says whether the caller gave `-`, and `path` gives the path. A misuse of standard input can then be refused before the stream is drained.
 
 ## Signals
 
-This applies to a command that waits and runs through belay's runner.
+This applies to a command that waits and runs through the runner in `belay-cli`.
 
 * While the command runs, SIGINT cancels it, and the process then ends by that signal. It does not print a result.
 * Ending a cancelled command can be delayed by blocking work that is still running. A second SIGINT during that delay does nothing.
@@ -166,12 +166,12 @@ An empty variable counts as unset, and `--db ''` is a `usage` error. If none of 
 * A database with a schema newer than the program supports is refused with a `storage` error before anything is written.
 * The connection waits 5 seconds for a locked database, then fails with `busy`. It uses WAL mode and enforces foreign keys.
 * An upgrade holds an exclusive lock on `<db>.migrate.lock`. Another process waits up to 30 seconds for it, then fails with `busy`. The lock file stays after the upgrade.
-* All missing schema steps run in one transaction. Foreign keys are checked after the last step. If a step fails or a row breaks a foreign key, nothing is upgraded. For foreign keys the error gives the number of rows, lists up to the first 10 and says how to see them all.
+* The steps that have not run yet execute in one transaction. Foreign keys are checked after the last step. If a step fails or a row breaks a foreign key, nothing is upgraded. For foreign keys the error gives the number of rows, lists up to the first 10 and says how to see them all.
 * A write runs in a transaction that takes the write lock before its first statement.
 
 ### Opening for reading
 
-A read-only open neither creates nor upgrades the database, so an older schema opens as it is. A newer one is refused. SQLite may still create the `-wal` and `-shm` files beside it. A tool's diagnostics use read-only access and report a database as missing, behind or newer than supported.
+A read-only open doesn't change the database. It won't create a missing one or migrate an existing one. Older schemas open as they are, and newer ones are refused. SQLite may still create the `-wal` and `-shm` files beside it. A tool's diagnostics use read-only access and report a database as missing, behind or newer than supported.
 
 ## Git scope
 
@@ -183,7 +183,7 @@ belay asks the `git` program which repository a directory belongs to. The answer
 
 Paths are canonical. A submodule is its own project, so inside it the scope is the submodule.
 
-The scope is **none** when git exits with a failure (for example outside a repository), inside a git directory, in a bare repository, and in a linked worktree whose main checkout git does not record: the git directory is not named `.git` and `core.worktree` is not set.
+The scope is **none** when git exits with a failure (such as outside a repository), inside a git directory, in a bare repository, and in a linked worktree whose main checkout git does not record: the git directory is not named `.git` and `core.worktree` is not set.
 
 For a linked worktree, `core.worktree` of the shared git directory names the root when it is set. Otherwise, a shared git directory named `.git` makes its parent directory the root. This also means:
 
@@ -198,9 +198,9 @@ A running server listens on the Unix socket `<db>.sock`, which both sides derive
 
 **Ownership.** A server holds an exclusive lock on `<db>.sock.lock` for as long as it serves, so one database has at most one server. The system releases the lock when the process ends for any reason. The holder of the lock replaces a socket left at the path; anything there that is not a socket is left alone, and the server fails to start. The socket's mode is set to `0600` once it is bound. A server that stops normally removes the socket. The lock file is never removed. The directory of the database must exist.
 
-A second server for the same database fails with a `failure` error. A socket that cannot be set up, for example because its path is too long for the system, is a `storage` error.
+A second server for the same database fails with a `failure` error. A socket that cannot be set up, such as when its path is too long for the system, is a `storage` error.
 
-**Protocol.** One connection carries one request line and one reply line.
+**Protocol.** On one connection the client writes one request line and the server writes one reply line.
 
 * The only request is `status`. The reply is one flat JSON object: `version`, `pid` and the tool's own fields.
 * Any other request is answered with `{"error":"unknown request"}`.
@@ -226,7 +226,7 @@ hash: <SHA-256 of the body, in hexadecimal>
 
 The file ends with one newline and is printed unchanged in both formats.
 
-The body is the tool's template with each `{{slot}}` replaced. The template must use every slot, including the built-in `reference` and `input`. `input` shows how to pass long text through a heredoc. The reference holds the global flags, then a section for each command that the tool's records put in the skill (usage line, description and arguments), then the exit table without status 6. A tool may replace the advice for a status.
+The body is the tool's template with each `{{slot}}` replaced. The template must use every slot, including the built-in `reference` and `input`. `input` shows how to pass long text through a here document. The reference holds the global flags, then a section for each command that the tool's records put in the skill (usage line, description and arguments), then the exit table without status 6. A tool may replace the advice for a status.
 
 A check compares a file byte for byte and prints the path with its state:
 
@@ -241,5 +241,5 @@ A file that exists and cannot be read is a `storage` error. Parts that do not fi
 Known limits:
 
 * The reference lists global flags from the root command only. A global argument declared below the root appears nowhere.
-* The test helper that parses the commands shown in the prose stops reading a text as commands after a heredoc that is never closed.
+* The test helper that parses the commands shown in the prose stops reading a text as commands after a here document that is never closed.
 * The description is written into the header without quoting, so the tool must choose text that is valid there.
