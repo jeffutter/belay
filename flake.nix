@@ -65,6 +65,12 @@
             cargoClippyExtraArgs = "--all-targets -- -D warnings";
           });
           fmt = craneLib.cargoFmt commonArgs;
+          doc = craneLib.cargoDoc (commonArgs // {
+            inherit cargoArtifacts;
+            cargoDocExtraArgs = "--no-deps --workspace";
+            # A broken intra-doc link fails the check.
+            RUSTDOCFLAGS = "-D warnings";
+          });
           nextest = craneLib.cargoNextest (commonArgs // {
             inherit cargoArtifacts;
             nativeCheckInputs = [ pkgs.git ];

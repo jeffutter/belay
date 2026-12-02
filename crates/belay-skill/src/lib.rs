@@ -46,7 +46,7 @@ impl Skill<'_> {
     ///
     /// # Errors
     ///
-    /// Every [`Error`] but [`Error::Read`]: the skill's parts do not fit
+    /// Every [`enum@Error`] but [`Error::Read`]: the skill's parts do not fit
     /// together.
     pub fn generate(&self) -> Result<Generated, Error> {
         template::render(self).map(Generated)

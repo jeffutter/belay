@@ -255,7 +255,7 @@ Copy [`crates/belay-cli/lints/clippy.toml`](../crates/belay-cli/lints/clippy.tom
 | `nativeCheckInputs` | `[ ]` | Programs the tests need. This argument sets them for the `nextest` check |
 | `extraChecks` | `{ }` | Merged into `checks` |
 
-It returns `package`, `skill` (a directory with `SKILL.md`) and `checks`: `build`, `clippy`, `clippy-tests` (only with `clippyTestArgs`), `fmt`, `lints` (the lint list is complete), `nextest` and `skill`.
+It returns `package`, `skill` (a directory with `SKILL.md`) and `checks`: `build`, `clippy`, `clippy-tests` (only with `clippyTestArgs`), `doc` (the crate documentation, built with warnings as errors), `fmt`, `lints` (the lint list is complete), `nextest` and `skill`.
 
 `lib.mkServiceModule` returns a Home Manager module that runs `<binary> <subcommand> --port <port>` as a systemd user service on Linux or a launchd agent on macOS.
 

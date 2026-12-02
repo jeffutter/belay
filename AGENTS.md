@@ -8,7 +8,7 @@ Run commands from the repository root. Nix sees only files that git knows about,
 
 | What | Command |
 |---|---|
-| Every library check in Nix: build, clippy, format, tests, core dependencies, service module, `mkTool` | `nix flake check` |
+| Every library check in Nix: build, clippy, format, documentation, tests, core dependencies, service module, `mkTool` | `nix flake check` |
 | Every sample check in Nix | `nix flake check ./examples/sample` |
 | Library tests | `nix develop -c cargo nextest run` and `nix develop -c cargo test --doc` |
 | Sample tests | `nix develop -c cargo nextest run --manifest-path examples/sample/Cargo.toml` |

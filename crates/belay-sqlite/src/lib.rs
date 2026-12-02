@@ -1,6 +1,6 @@
 //! Where a tool's SQLite database lives, how it is opened and migrated, and how
 //! it is written. A tool describes its schema with a [`Database`] and runs every
-//! write through [`write`].
+//! write through [`write()`].
 
 mod migrate;
 

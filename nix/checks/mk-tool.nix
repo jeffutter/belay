@@ -20,7 +20,7 @@ let
   failures = lib.runTests {
     testCheckNames = {
       expr = builtins.attrNames tool.checks;
-      expected = [ "build" "clippy" "fmt" "lints" "nextest" "skill" ];
+      expected = [ "build" "clippy" "doc" "fmt" "lints" "nextest" "skill" ];
     };
     testSameList = {
       expr = lacking belay;

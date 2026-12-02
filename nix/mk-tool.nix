@@ -69,6 +69,12 @@ in
       cargoClippyExtraArgs = clippyExtraArgs;
     });
     fmt = craneLib.cargoFmt args;
+    doc = craneLib.cargoDoc (args // {
+      inherit cargoArtifacts;
+      cargoDocExtraArgs = "--no-deps --workspace";
+      # A broken intra-doc link fails the check.
+      RUSTDOCFLAGS = "-D warnings";
+    });
     nextest = craneLib.cargoNextest (args // {
       inherit cargoArtifacts nativeCheckInputs;
       cargoNextestExtraArgs = nextestExtraArgs;
