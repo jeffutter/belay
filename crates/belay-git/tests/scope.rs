@@ -8,7 +8,7 @@ use std::{
 };
 
 use belay_core::{Categorize, Category};
-use belay_git::{Error, Scope, detect};
+use belay_git::{Error, Scope, detect, head, resolve_commit, worktrees};
 use tempfile::TempDir;
 
 const ISOLATED: &str = "BELAY_GIT_TEST_ISOLATED";
@@ -68,6 +68,20 @@ fn git(dir: &Path, args: &[&str]) {
         "git {args:?}: {}",
         String::from_utf8_lossy(&output.stderr)
     );
+}
+
+/// What `git` prints for `args` in `dir`, without the final newline.
+fn git_output(dir: &Path, args: &[&str]) -> String {
+    let output = clean(&mut Command::new("git"))
+        .current_dir(dir)
+        .args(args)
+        .output()
+        .unwrap();
+    assert!(output.status.success(), "git {args:?}");
+    String::from_utf8(output.stdout)
+        .unwrap()
+        .trim_end()
+        .to_string()
 }
 
 fn commit(repository: &Path) {
@@ -316,22 +330,117 @@ fn a_newline_in_a_path_is_an_error() {
 }
 
 #[test]
-fn a_missing_directory_is_an_error() {
-    if ran_isolated("a_missing_directory_is_an_error") {
+fn a_missing_directory_has_no_scope() {
+    if ran_isolated("a_missing_directory_has_no_scope") {
         return;
     }
     let (_temp, base) = sandbox();
-    let missing = base.join("missing");
-    let error = detect(&missing).unwrap_err();
-    assert!(
-        matches!(&error, Error::Run { dir, .. } if *dir == missing),
-        "{error:?}"
-    );
-    assert_eq!(error.category(), Category::Storage);
-    assert_eq!(
-        error.to_string(),
-        format!("cannot run git in {}", missing.display())
-    );
+    assert_eq!(scope(&base.join("missing")), Scope::None);
+    // A file is not a directory either.
+    let file = base.join("file");
+    fs::write(&file, "").unwrap();
+    assert_eq!(scope(&file), Scope::None);
+}
+
+#[test]
+fn head_is_the_commit_and_branch() {
+    if ran_isolated("head_is_the_commit_and_branch") {
+        return;
+    }
+    let (_temp, base) = sandbox();
+    let repo = repository(&base, "repo");
+    let sha = git_output(&repo, &["rev-parse", "HEAD"]);
+    let found = head(&repo).unwrap().unwrap();
+    assert_eq!(found.sha, sha);
+    assert_eq!(found.branch.as_deref(), Some("main"));
+    // A subdirectory belongs to the same checkout.
+    fs::create_dir(repo.join("sub")).unwrap();
+    assert_eq!(head(&repo.join("sub")).unwrap().unwrap(), found);
+    // A detached HEAD has a commit and no branch.
+    git(&repo, &["checkout", "--detach"]);
+    let detached = head(&repo).unwrap().unwrap();
+    assert_eq!((detached.sha, detached.branch), (sha, None));
+}
+
+#[test]
+fn head_is_none_without_a_commit_or_a_repository() {
+    if ran_isolated("head_is_none_without_a_commit_or_a_repository") {
+        return;
+    }
+    let (_temp, base) = sandbox();
+    assert_eq!(head(&base).unwrap(), None);
+    assert_eq!(head(&base.join("missing")).unwrap(), None);
+    git(&base, &["init", "empty"]);
+    assert_eq!(head(&base.join("empty")).unwrap(), None);
+}
+
+#[test]
+fn a_commit_resolves_to_its_full_hash() {
+    if ran_isolated("a_commit_resolves_to_its_full_hash") {
+        return;
+    }
+    let (_temp, base) = sandbox();
+    let repo = repository(&base, "repo");
+    let sha = git_output(&repo, &["rev-parse", "HEAD"]);
+    for rev in ["HEAD", "main", &sha[..8], &sha] {
+        assert_eq!(
+            resolve_commit(&repo, rev).unwrap().as_deref(),
+            Some(sha.as_str()),
+            "{rev}"
+        );
+    }
+    for rev in ["nope", "--all", "-h", ""] {
+        assert_eq!(resolve_commit(&repo, rev).unwrap(), None, "{rev:?}");
+    }
+    assert_eq!(resolve_commit(&base.join("missing"), "HEAD").unwrap(), None);
+    assert_eq!(resolve_commit(&base, "HEAD").unwrap(), None);
+}
+
+#[test]
+fn worktrees_lists_the_root_and_the_linked_ones() {
+    if ran_isolated("worktrees_lists_the_root_and_the_linked_ones") {
+        return;
+    }
+    let (_temp, base) = sandbox();
+    let repo = repository(&base, "repo");
+    let first = base.join("first");
+    let second = base.join("second");
+    linked(&repo, &first);
+    linked(&repo, &second);
+    git(&repo, &["worktree", "lock", first.to_str().unwrap()]);
+    let mut expected = vec![canonical(&repo), canonical(&first), canonical(&second)];
+    expected.sort();
+    let sorted = |dir: &Path| {
+        let mut found = worktrees(dir).unwrap();
+        found.sort();
+        found
+    };
+    // From the root and from a linked worktree; a locked one is kept.
+    assert_eq!(sorted(&repo), expected);
+    assert_eq!(sorted(&second), expected);
+}
+
+#[test]
+fn a_prunable_worktree_is_left_out() {
+    if ran_isolated("a_prunable_worktree_is_left_out") {
+        return;
+    }
+    let (_temp, base) = sandbox();
+    let repo = repository(&base, "repo");
+    let gone = base.join("gone");
+    linked(&repo, &gone);
+    fs::remove_dir_all(&gone).unwrap();
+    assert_eq!(worktrees(&repo).unwrap(), vec![canonical(&repo)]);
+}
+
+#[test]
+fn worktrees_is_empty_without_a_repository() {
+    if ran_isolated("worktrees_is_empty_without_a_repository") {
+        return;
+    }
+    let (_temp, base) = sandbox();
+    assert!(worktrees(&base).unwrap().is_empty());
+    assert!(worktrees(&base.join("missing")).unwrap().is_empty());
 }
 
 #[test]

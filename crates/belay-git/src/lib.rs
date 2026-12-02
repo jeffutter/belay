@@ -83,12 +83,18 @@ impl Categorize for Error {
 /// checked out there. `<dir>` itself and the bare directory give
 /// [`Scope::None`].
 ///
+/// A `dir` that does not exist has no scope: it gives `Ok(Scope::None)`, so a
+/// caller can name a directory that has been removed.
+///
 /// An error means the answer is unknown: git could not be started (it is not
-/// installed, or `dir` is missing), or a path it reported cannot be made
-/// canonical, which includes a path that contains a newline.
+/// installed), or a path it reported cannot be made canonical, which includes
+/// a path that contains a newline.
 ///
 /// Git inherits the environment, so `GIT_DIR` and `GIT_WORK_TREE` apply.
 pub fn detect(dir: &Path) -> Result<Scope, Error> {
+    if !dir.is_dir() {
+        return Ok(Scope::None);
+    }
     let bare = git(dir, &["rev-parse", "--is-bare-repository"])?;
     if bare.as_deref() != Some(b"false") {
         return Ok(Scope::None);
@@ -148,9 +154,89 @@ pub fn detect(dir: &Path) -> Result<Scope, Error> {
     })
 }
 
+/// The commit a checkout is on.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Head {
+    /// The full commit hash.
+    pub sha: String,
+    /// The branch, `None` when HEAD is detached.
+    pub branch: Option<String>,
+}
+
+/// HEAD of the checkout that contains `dir`. `None` when there is none: `dir`
+/// does not exist or is outside a repository, or the repository has no commits.
+/// An error means git could not be started.
+pub fn head(dir: &Path) -> Result<Option<Head>, Error> {
+    let Some(sha) = git_text(dir, &["rev-parse", "--verify", "-q", "HEAD^{commit}"])? else {
+        return Ok(None);
+    };
+    let branch = git_text(dir, &["symbolic-ref", "--short", "-q", "HEAD"])?;
+    Ok(Some(Head { sha, branch }))
+}
+
+/// The full hash of the commit that `rev` names in the repository that
+/// contains `dir`. `None` when `rev` names no commit, starts with `-` (so it
+/// cannot be read as an option), or `dir` is missing or outside a repository.
+pub fn resolve_commit(dir: &Path, rev: &str) -> Result<Option<String>, Error> {
+    if rev.starts_with('-') {
+        return Ok(None);
+    }
+    git_text(
+        dir,
+        &["rev-parse", "--verify", "-q", &format!("{rev}^{{commit}}")],
+    )
+}
+
+/// The worktrees of the repository that contains `root`, the root checkout
+/// included, as canonical paths. A worktree whose directory is gone and that
+/// git marks prunable is left out; a locked one is kept. Empty when `root` does
+/// not exist or is outside a repository. A path that holds a newline is not
+/// reported faithfully by git's line format.
+pub fn worktrees(root: &Path) -> Result<Vec<PathBuf>, Error> {
+    let Some(listing) = git(root, &["worktree", "list", "--porcelain"])? else {
+        return Ok(Vec::new());
+    };
+    let mut open = Vec::new();
+    // Blocks of lines, separated by a blank line; the first line of each is
+    // `worktree <path>`.
+    for block in listing
+        .split(|&byte| byte == b'\n')
+        .collect::<Vec<_>>()
+        .split(|line| line.is_empty())
+    {
+        let Some(path) = block
+            .first()
+            .and_then(|line| line.strip_prefix(b"worktree "))
+        else {
+            continue;
+        };
+        let prunable = block
+            .iter()
+            .any(|line| *line == b"prunable" || line.starts_with(b"prunable "));
+        if prunable {
+            continue;
+        }
+        let path = path_from(path.to_vec());
+        open.push(fs::canonicalize(&path).unwrap_or(path));
+    }
+    Ok(open)
+}
+
+/// [`git`] as text with the surrounding blank space removed. `None` when git
+/// exits non-zero or prints nothing.
+fn git_text(dir: &Path, args: &[&str]) -> Result<Option<String>, Error> {
+    Ok(git(dir, args)?
+        .map(|bytes| String::from_utf8_lossy(&bytes).trim().to_string())
+        .filter(|text| !text.is_empty()))
+}
+
 /// Runs git in `dir` and returns its standard output without the final
-/// newline, or `None` when it exits non-zero. Its standard error is discarded.
+/// newline, or `None` when it exits non-zero or `dir` is not a directory. Its
+/// standard error is discarded.
 fn git(dir: &Path, args: &[&str]) -> Result<Option<Vec<u8>>, Error> {
+    if !dir.is_dir() {
+        return Ok(None);
+    }
     let output = Command::new("git")
         .current_dir(dir)
         .args(args)
