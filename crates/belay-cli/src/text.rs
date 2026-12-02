@@ -90,21 +90,44 @@ impl Input {
     }
 
     /// Hands out the reader to the first argument that asks for it.
-    fn claim(&mut self) -> Result<&mut dyn Read, TextError> {
+    fn claim(&mut self) -> Result<&mut dyn Read, TextCause> {
         if self.used {
-            return Err(TextError::SecondStdin);
+            return Err(TextCause::SecondStdin);
         }
         self.used = true;
         if self.is_terminal {
-            return Err(TextError::Terminal);
+            return Err(TextCause::Terminal);
         }
         Ok(&mut self.reader)
     }
 }
 
-/// Why a text argument or a [`ByteSource`] could not be resolved.
+/// A text argument or a [`ByteSource`] that could not be resolved. Its text is
+/// the argument name; belay appends the [`TextCause`] as the cause.
 #[derive(Debug, Error)]
-pub enum TextError {
+#[error("{field}")]
+pub struct TextError {
+    /// The argument: [`TextName::NAME`], or `path` for a [`ByteSource`].
+    pub field: &'static str,
+    #[source]
+    pub cause: TextCause,
+}
+
+impl TextError {
+    fn new(field: &'static str, cause: TextCause) -> Self {
+        Self { field, cause }
+    }
+}
+
+impl Categorize for TextError {
+    fn category(&self) -> Category {
+        self.cause.category()
+    }
+}
+
+/// Why a text argument could not be resolved.
+#[derive(Debug, Error)]
+pub enum TextCause {
     #[error("cannot read standard input from a terminal")]
     Terminal,
     #[error("standard input can be read only once")]
@@ -119,7 +142,7 @@ pub enum TextError {
     Io(#[source] io::Error),
 }
 
-impl Categorize for TextError {
+impl Categorize for TextCause {
     fn category(&self) -> Category {
         match self {
             Self::NotUtf8 | Self::TooLong => Category::Invalid,
@@ -129,24 +152,24 @@ impl Categorize for TextError {
 }
 
 /// Reads at most `max` bytes, so an endless source cannot exhaust memory.
-fn read_up_to(reader: impl Read, max: u64) -> Result<Vec<u8>, TextError> {
+fn read_up_to(reader: impl Read, max: u64) -> Result<Vec<u8>, TextCause> {
     let mut bytes = Vec::new();
     reader
         .take(max)
         .read_to_end(&mut bytes)
-        .map_err(TextError::Io)?;
+        .map_err(TextCause::Io)?;
     Ok(bytes)
 }
 
-fn check_length(bytes: &[u8], limit: u64) -> Result<(), TextError> {
+fn check_length(bytes: &[u8], limit: u64) -> Result<(), TextCause> {
     if bytes.len() as u64 > limit {
-        return Err(TextError::TooLong);
+        return Err(TextCause::TooLong);
     }
     Ok(())
 }
 
 /// Applies the rules for text from standard input or a file.
-fn read_text(reader: impl Read, limit: u64) -> Result<String, TextError> {
+fn read_text(reader: impl Read, limit: u64) -> Result<String, TextCause> {
     // Room for the limit, a stripped `\r\n` and one byte that shows overflow.
     let mut bytes = read_up_to(reader, limit.saturating_add(3))?;
     if bytes.ends_with(b"\n") {
@@ -158,11 +181,11 @@ fn read_text(reader: impl Read, limit: u64) -> Result<String, TextError> {
     // Judged after the strip: a lone newline is empty, so these sources never
     // yield an empty string.
     if bytes.is_empty() {
-        return Err(TextError::Empty);
+        return Err(TextCause::Empty);
     }
     // Length first: a read cut inside a character is too long, not bad UTF-8.
     check_length(&bytes, limit)?;
-    String::from_utf8(bytes).map_err(|_| TextError::NotUtf8)
+    String::from_utf8(bytes).map_err(|_| TextCause::NotUtf8)
 }
 
 /// One occurrence of a text argument, as `clap` parsed it.
@@ -173,7 +196,7 @@ enum Raw {
 }
 
 impl Raw {
-    fn read(self, input: &mut Input, limit: u64) -> Result<String, TextError> {
+    fn read(self, input: &mut Input, limit: u64) -> Result<String, TextCause> {
         match self {
             Raw::Inline(value) if value == STDIN => read_text(input.claim()?, limit),
             Raw::Inline(value) => {
@@ -182,10 +205,10 @@ impl Raw {
             }
             Raw::File(path) if path.as_os_str() == STDIN => read_text(input.claim()?, limit),
             Raw::File(path) => File::open(&path)
-                .map_err(TextError::Io)
+                .map_err(TextCause::Io)
                 .and_then(|file| read_text(file, limit))
                 .map_err(|error| match error {
-                    TextError::Io(source) => TextError::Io(io::Error::new(
+                    TextCause::Io(source) => TextCause::Io(io::Error::new(
                         source.kind(),
                         format!("{}: {source}", path.display()),
                     )),
@@ -353,7 +376,10 @@ pub struct TextArg<N: TextName> {
 
 impl<N: TextName> TextArg<N> {
     pub fn resolve(self, input: &mut Input) -> Result<Option<String>, TextError> {
-        self.value.map(|raw| raw.read(input, N::LIMIT)).transpose()
+        self.value
+            .map(|raw| raw.read(input, N::LIMIT))
+            .transpose()
+            .map_err(|cause| TextError::new(N::NAME, cause))
     }
 
     fn new(value: Option<Raw>) -> Self {
@@ -387,7 +413,9 @@ pub struct PositionalText<N: TextName> {
 
 impl<N: TextName> PositionalText<N> {
     pub fn resolve(self, input: &mut Input) -> Result<String, TextError> {
-        self.value.read(input, N::LIMIT)
+        self.value
+            .read(input, N::LIMIT)
+            .map_err(|cause| TextError::new(N::NAME, cause))
     }
 }
 
@@ -417,7 +445,10 @@ pub struct OptionalPositionalText<N: TextName> {
 
 impl<N: TextName> OptionalPositionalText<N> {
     pub fn resolve(self, input: &mut Input) -> Result<Option<String>, TextError> {
-        self.value.map(|raw| raw.read(input, N::LIMIT)).transpose()
+        self.value
+            .map(|raw| raw.read(input, N::LIMIT))
+            .transpose()
+            .map_err(|cause| TextError::new(N::NAME, cause))
     }
 
     fn new(value: Option<Raw>) -> Self {
@@ -457,7 +488,8 @@ impl<N: TextName> RepeatedText<N> {
         self.values
             .into_iter()
             .map(|raw| raw.read(input, N::LIMIT))
-            .collect()
+            .collect::<Result<_, _>>()
+            .map_err(|cause| TextError::new(N::NAME, cause))
     }
 
     fn new(values: Vec<Raw>) -> Self {
@@ -501,7 +533,9 @@ pub struct TitlePositional<N: TextName> {
 
 impl<N: TextName> TitlePositional<N> {
     pub fn resolve(self, input: &mut Input) -> Result<String, TextError> {
-        self.value.read(input, N::LIMIT)
+        self.value
+            .read(input, N::LIMIT)
+            .map_err(|cause| TextError::new(N::NAME, cause))
     }
 }
 
@@ -533,7 +567,10 @@ pub struct TitleFlag<N: TextName> {
 
 impl<N: TextName> TitleFlag<N> {
     pub fn resolve(self, input: &mut Input) -> Result<Option<String>, TextError> {
-        self.value.map(|raw| raw.read(input, N::LIMIT)).transpose()
+        self.value
+            .map(|raw| raw.read(input, N::LIMIT))
+            .transpose()
+            .map_err(|cause| TextError::new(N::NAME, cause))
     }
 
     fn new(value: Option<Raw>) -> Self {
@@ -582,9 +619,12 @@ impl ByteSource {
         if self.path.as_os_str() != STDIN {
             return Ok(Source::Path(self.path));
         }
-        let bytes = read_up_to(input.claim()?, limit.saturating_add(1))?;
-        check_length(&bytes, limit)?;
-        Ok(Source::Stdin(bytes))
+        let mut read = || {
+            let bytes = read_up_to(input.claim()?, limit.saturating_add(1))?;
+            check_length(&bytes, limit)?;
+            Ok(Source::Stdin(bytes))
+        };
+        read().map_err(|cause| TextError::new(Self::ID, cause))
     }
 
     fn arg() -> Arg {

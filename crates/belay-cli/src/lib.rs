@@ -21,6 +21,6 @@ pub use parse::{Cli, Parsed, args_from_process, clear_empty_vars, env_from_proce
 pub use run_async::{CliError, run_async};
 pub use text::{
     ByteSource, Input, MIB, OptionalPositionalText, PositionalText, RepeatedText, Source, TextArg,
-    TextError, TextName, TitleFlag, TitlePositional,
+    TextCause, TextError, TextName, TitleFlag, TitlePositional,
 };
 pub use usage::usage_in_typed_order;

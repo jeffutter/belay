@@ -166,6 +166,8 @@ fn body(put: Put) -> Result<String, belay_cli::TextError> {
 
 `ByteSource` takes no `text_name!`, and its `resolve` takes the limit as an argument. A text name must not be the name of a shared flag. When a command has several of these, create one `Input` and pass it to each `resolve`, so that a second read of standard input is refused.
 
+`resolve` fails with a `TextError`. Its `field` is the argument (`TextName::NAME`, or `path` for a `ByteSource`) and its `cause`, a `TextCause`, says what went wrong. The error's own text is the field, and belay appends the cause, so a caller needs no wrapper to name the argument: `description: the input is empty`.
+
 ## 5. Return results that report and render
 
 A result implements two traits. `Report` gives its status (`Done`, `Findings` or `TimedOut`) and its warnings. For a result that is always done and has no warnings, derive it:

@@ -4,7 +4,7 @@ use std::path::PathBuf;
 
 use belay_cli::{
     ByteSource, Input, MIB, OptionalPositionalText, PositionalText, RepeatedText, Source, TextArg,
-    TextError, TextName, TitleFlag, TitlePositional, text_name, usage_in_typed_order,
+    TextCause, TextError, TextName, TitleFlag, TitlePositional, text_name, usage_in_typed_order,
 };
 use belay_core::{Categorize, Category, ErrorBody};
 use clap::{Args, Command, CommandFactory, Parser, error::ErrorKind};
@@ -291,7 +291,10 @@ fn inline_text_keeps_its_newline() {
 fn invalid_utf8_from_stdin_or_a_file_is_invalid() {
     from_stdin_and_file(INLINE, FILE, b"a\xff", |result, args| {
         let error = result.unwrap_err();
-        assert!(matches!(error, TextError::NotUtf8), "{args:?}: {error:?}");
+        assert!(
+            matches!(error.cause, TextCause::NotUtf8),
+            "{args:?}: {error:?}"
+        );
         assert_eq!(error.category(), Category::Invalid);
     });
 }
@@ -337,7 +340,10 @@ fn text_at_the_limit_passes_from_every_source() {
 fn text_over_the_limit_is_invalid_from_every_source() {
     let too_long = |result: Result<Vec<String>, TextError>, args: &[&str]| {
         let error = result.unwrap_err();
-        assert!(matches!(error, TextError::TooLong), "{args:?}: {error:?}");
+        assert!(
+            matches!(error.cause, TextCause::TooLong),
+            "{args:?}: {error:?}"
+        );
         assert_eq!(error.category(), Category::Invalid);
     };
     // Five bytes in three characters: the limit counts bytes. An inline
@@ -373,11 +379,11 @@ fn text_over_the_limit_is_invalid_from_every_source() {
 fn an_endless_source_stops_at_the_limit() {
     let mut input = Input::from_reader(Box::new(io::repeat(b'a')), false);
     let error = resolve(&["short-title", "-"], &mut input).unwrap_err();
-    assert!(matches!(error, TextError::TooLong), "{error:?}");
+    assert!(matches!(error.cause, TextCause::TooLong), "{error:?}");
 
     let mut input = Input::from_reader(Box::new(io::repeat(b'a')), false);
     let error = bytes_of(&["submit", "-"], &mut input, LIMIT).unwrap_err();
-    assert!(matches!(error, TextError::TooLong), "{error:?}");
+    assert!(matches!(error.cause, TextCause::TooLong), "{error:?}");
 }
 
 #[test]
@@ -391,7 +397,7 @@ fn the_real_limit_of_a_name_applies() {
     );
     bytes.push(b'a');
     let error = resolve(&args, &mut piped(&bytes)).unwrap_err();
-    assert!(matches!(error, TextError::TooLong), "{error:?}");
+    assert!(matches!(error.cause, TextCause::TooLong), "{error:?}");
 }
 
 #[test]
@@ -401,7 +407,7 @@ fn empty_stdin_or_file_is_a_usage_error() {
         from_stdin_and_file(INLINE, FILE, bytes.as_bytes(), |result, args| {
             let error = result.unwrap_err();
             assert!(
-                matches!(error, TextError::Empty),
+                matches!(error.cause, TextCause::Empty),
                 "{bytes:?} {args:?}: {error:?}"
             );
             assert_eq!(error.category(), Category::Usage);
@@ -432,11 +438,14 @@ fn terminal_input_is_refused() {
     let dash = INLINE.iter().chain(FILE).map(|prefix| with(prefix, "-"));
     for args in dash {
         let error = resolve(&args, &mut terminal()).unwrap_err();
-        assert!(matches!(error, TextError::Terminal), "{args:?}: {error:?}");
+        assert!(
+            matches!(error.cause, TextCause::Terminal),
+            "{args:?}: {error:?}"
+        );
         assert_eq!(error.category(), Category::Usage);
     }
     let error = bytes_of(&["submit", "-"], &mut terminal(), LIMIT).unwrap_err();
-    assert!(matches!(error, TextError::Terminal), "{error:?}");
+    assert!(matches!(error.cause, TextCause::Terminal), "{error:?}");
 }
 
 #[test]
@@ -454,7 +463,7 @@ fn other_sources_work_on_a_terminal() {
 
 fn assert_second_stdin<T: std::fmt::Debug>(result: Result<T, TextError>) {
     let error = result.unwrap_err();
-    assert!(matches!(error, TextError::SecondStdin), "{error:?}");
+    assert!(matches!(error.cause, TextCause::SecondStdin), "{error:?}");
     assert_eq!(error.category(), Category::Usage);
 }
 
@@ -549,11 +558,11 @@ impl Read for Broken {
 fn a_failed_stdin_read_is_an_io_error() {
     let mut input = Input::from_reader(Box::new(Broken), false);
     let error = resolve(&["add", "-"], &mut input).unwrap_err();
-    assert!(matches!(error, TextError::Io(_)), "{error:?}");
+    assert!(matches!(error.cause, TextCause::Io(_)), "{error:?}");
     assert_eq!(error.category(), Category::Usage);
     assert_eq!(
         ErrorBody::new(&error).message,
-        "cannot read the input: pipe broke"
+        "title: cannot read the input: pipe broke"
     );
 }
 
@@ -566,20 +575,37 @@ fn an_unreadable_file_is_an_io_error_that_names_the_path() {
         for prefix in FILE {
             let args = with(prefix, path);
             let error = resolve(&args, &mut piped(b"")).unwrap_err();
-            assert!(matches!(error, TextError::Io(_)), "{args:?}: {error:?}");
+            assert!(
+                matches!(error.cause, TextCause::Io(_)),
+                "{args:?}: {error:?}"
+            );
             assert_eq!(error.category(), Category::Usage);
             let message = ErrorBody::new(&error).message;
             assert!(
-                message.starts_with(&format!("cannot read the input: {path}: ")),
+                message.contains(&format!("cannot read the input: {path}: ")),
                 "{message}"
             );
         }
     }
     let error = resolve(&["arg", "--description-file", &missing], &mut piped(b"")).unwrap_err();
-    let TextError::Io(source) = error else {
+    let TextCause::Io(source) = error.cause else {
         panic!("{error:?}");
     };
     assert_eq!(source.kind(), io::ErrorKind::NotFound);
+}
+
+#[test]
+fn an_error_names_its_argument() {
+    let error = resolve(&["arg", "--short", "toolong"], &mut piped(b"")).unwrap_err();
+    assert_eq!(error.field, "short");
+    assert_eq!(
+        ErrorBody::new(&error).message,
+        "short: the input is over the size limit"
+    );
+    let error = resolve(&["repeated", "--criterion", "-"], &mut terminal()).unwrap_err();
+    assert_eq!(error.field, "criterion");
+    let error = bytes_of(&["submit", "-"], &mut terminal(), LIMIT).unwrap_err();
+    assert_eq!(error.field, "path");
 }
 
 #[test]
@@ -597,7 +623,7 @@ fn byte_source_over_the_limit_is_invalid() {
     // A trailing newline counts: nothing is stripped.
     for bytes in [&b"abcde"[..], b"abcd\n", b"abcdefghij"] {
         let error = bytes_of(&["submit", "-"], &mut piped(bytes), LIMIT).unwrap_err();
-        assert!(matches!(error, TextError::TooLong), "{error:?}");
+        assert!(matches!(error.cause, TextCause::TooLong), "{error:?}");
         assert_eq!(error.category(), Category::Invalid);
     }
 }
@@ -613,7 +639,10 @@ fn byte_source_path_is_returned_without_touching_it() {
         // Standard input is still unused.
         assert!(matches!(
             bytes_of(&["submit", "-"], &mut input, 0),
-            Err(TextError::Terminal)
+            Err(TextError {
+                cause: TextCause::Terminal,
+                ..
+            })
         ));
     }
 }
@@ -888,7 +917,10 @@ fn every_text_form_accepts_hyphen_leading_values() {
     for prefix in FILE {
         let args = with(prefix, "-no-such-file");
         let error = resolve(&args, &mut piped(b"")).unwrap_err();
-        assert!(matches!(error, TextError::Io(_)), "{args:?}: {error:?}");
+        assert!(
+            matches!(error.cause, TextCause::Io(_)),
+            "{args:?}: {error:?}"
+        );
     }
 }
 

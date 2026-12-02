@@ -14,7 +14,7 @@ use std::io::Cursor;
 use std::iter;
 use std::path::{Path, PathBuf};
 
-use belay_cli::{Input, MIB, Source, TextError};
+use belay_cli::{Input, MIB, Source, TextCause, TextError};
 use belay_core::{CommandSpec, Role, RolesAllowed};
 use clap::builder::Resettable;
 use clap::error::ErrorKind;
@@ -546,7 +546,7 @@ fn every_text_form_gives_its_value() {
         assert_eq!(given(&[&file_flag, "-"]).unwrap(), [PIPED], "{line}");
         let error = given(&[&file_flag, "-no-such-file"]).unwrap_err();
         assert!(
-            matches!(&error, TextError::Io(source) if source.to_string().starts_with("-no-such-file: ")),
+            matches!(&error.cause, TextCause::Io(source) if source.to_string().starts_with("-no-such-file: ")),
             "{line}: {error:?}"
         );
     }
@@ -704,7 +704,7 @@ fn cairn_comment_body_forms_give_their_values() {
     assert_eq!(cairn_body(&["--body-file", "-"]).unwrap(), PIPED);
     let error = cairn_body(&["--body-file", "-no-such-file"]).unwrap_err();
     assert!(
-        matches!(&error, TextError::Io(source) if source.to_string().starts_with("-no-such-file: ")),
+        matches!(&error.cause, TextCause::Io(source) if source.to_string().starts_with("-no-such-file: ")),
         "{error:?}"
     );
 }
@@ -718,7 +718,7 @@ fn cairn_comment_body_is_limited_to_64_kib() {
             match cairn_body(tail) {
                 Ok(body) => assert!(fits && body == text, "{length}"),
                 Err(error) => assert!(
-                    !fits && matches!(error, TextError::TooLong),
+                    !fits && matches!(error.cause, TextCause::TooLong),
                     "{length}: {error:?}"
                 ),
             }
