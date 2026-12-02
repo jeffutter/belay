@@ -12,19 +12,21 @@ use rustix::event::{PollFd, PollFlags, Timespec, poll};
 use rustix::fs::{OFlags, fcntl_getfl, fcntl_setfl};
 use rustix_openpty::openpty;
 
-/// Which output streams of the child are terminals. The others are pipes.
+/// Which streams of the child are terminals. An output stream that isn't one is
+/// a pipe. Standard input that isn't one is closed.
 #[derive(Debug, Clone, Copy, Default)]
-pub(crate) struct Terminals {
-    pub(crate) stdout: bool,
-    pub(crate) stderr: bool,
+pub struct Terminals {
+    pub stdin: bool,
+    pub stdout: bool,
+    pub stderr: bool,
 }
 
 /// How the child ended and what it wrote.
 #[derive(Debug)]
-pub(crate) struct Captured {
-    pub(crate) status: ExitStatus,
-    pub(crate) stdout: Vec<u8>,
-    pub(crate) stderr: Vec<u8>,
+pub struct Captured {
+    pub status: ExitStatus,
+    pub stdout: Vec<u8>,
+    pub stderr: Vec<u8>,
 }
 
 /// One output stream, read without blocking.
@@ -92,15 +94,33 @@ fn terminal() -> io::Result<(Stream, Stdio)> {
     Ok((Stream::new(pty.controller, Some(pty.user))?, child_side))
 }
 
-/// Runs `command` with a closed standard input until it exits and everything it
-/// wrote has been read. A child that takes longer than `timeout` is killed, and
-/// the error has the kind [`io::ErrorKind::TimedOut`].
-pub(crate) fn run(
+/// Runs `command` with a pseudo-terminal on each stream `terminals` asks for,
+/// until it exits and everything it wrote has been read. A child that takes
+/// longer than `timeout` is killed, and the error has the kind
+/// [`io::ErrorKind::TimedOut`].
+///
+/// Nothing is written to an input terminal, so a command that reads one waits
+/// for `timeout`. What a terminal stream holds has each carriage return removed,
+/// which the terminal itself adds to every newline.
+///
+/// # Panics
+///
+/// When no pseudo-terminal can be opened. A pipe in its place would make every
+/// terminal check meaningless.
+pub fn run_in_terminals(
     mut command: Command,
     terminals: Terminals,
     timeout: Duration,
 ) -> io::Result<Captured> {
-    command.stdin(Stdio::null());
+    let input = if terminals.stdin {
+        let (stream, child_side) = terminal()?;
+        command.stdin(child_side);
+        Some(stream)
+    } else {
+        command.stdin(Stdio::null());
+        None
+    };
+    let _input = input;
     let stdout = if terminals.stdout {
         let (stream, child_side) = terminal()?;
         command.stdout(child_side);
@@ -203,38 +223,37 @@ mod tests {
 
     const LIMIT: Duration = Duration::from_secs(10);
 
-    const EVERY_CHOICE: [Terminals; 4] = [
-        Terminals {
-            stdout: false,
-            stderr: false,
-        },
-        Terminals {
-            stdout: true,
-            stderr: false,
-        },
-        Terminals {
-            stdout: false,
-            stderr: true,
-        },
-        Terminals {
-            stdout: true,
-            stderr: true,
-        },
-    ];
+    /// Every choice of which streams are terminals.
+    fn every_choice() -> impl Iterator<Item = Terminals> {
+        [false, true].into_iter().flat_map(|stdin| {
+            [false, true].into_iter().flat_map(move |stdout| {
+                [false, true].into_iter().map(move |stderr| Terminals {
+                    stdin,
+                    stdout,
+                    stderr,
+                })
+            })
+        })
+    }
 
     fn shell(script: &str, terminals: Terminals) -> Captured {
         let mut command = Command::new("sh");
         command.args(["-c", script]);
-        run(command, terminals, LIMIT).unwrap()
+        run_in_terminals(command, terminals, LIMIT).unwrap()
     }
 
     #[test]
     fn each_choice_makes_that_stream_alone_a_terminal() {
         let script = "for fd in 0 1 2; do if test -t $fd; then printf y; else printf n; fi; done";
-        for terminals in EVERY_CHOICE {
+        for terminals in every_choice() {
             let captured = shell(script, terminals);
             let flag = |is_terminal| if is_terminal { 'y' } else { 'n' };
-            let expected = format!("n{}{}", flag(terminals.stdout), flag(terminals.stderr));
+            let expected = format!(
+                "{}{}{}",
+                flag(terminals.stdin),
+                flag(terminals.stdout),
+                flag(terminals.stderr)
+            );
             assert!(captured.status.success(), "{terminals:?}");
             assert_eq!(captured.stdout, expected.as_bytes(), "{terminals:?}");
             assert_eq!(captured.stderr, b"", "{terminals:?}");
@@ -242,10 +261,26 @@ mod tests {
     }
 
     #[test]
+    fn an_input_terminal_keeps_a_reader_until_the_timeout() {
+        // Standard input is closed unless it is a terminal, so `cat` there reads
+        // the end at once. Nothing is ever written to the terminal.
+        for stdin in [false, true] {
+            let terminals = Terminals {
+                stdin,
+                ..Terminals::default()
+            };
+            let mut command = Command::new("sh");
+            command.args(["-c", "exec cat > /dev/null"]);
+            let outcome = run_in_terminals(command, terminals, Duration::from_millis(500));
+            assert_eq!(outcome.is_err(), stdin, "{terminals:?}");
+        }
+    }
+
+    #[test]
     fn large_output_on_both_streams_arrives_whole() {
         let script = "head -c 1048576 /dev/zero | tr '\\0' o & \
                       head -c 1048576 /dev/zero | tr '\\0' e >&2; wait";
-        for terminals in EVERY_CHOICE {
+        for terminals in every_choice() {
             let captured = shell(script, terminals);
             assert!(captured.status.success(), "{terminals:?}");
             for (bytes, expected) in [(&captured.stdout, b'o'), (&captured.stderr, b'e')] {
@@ -262,7 +297,7 @@ mod tests {
             script,
             Terminals {
                 stdout: true,
-                stderr: false,
+                ..Terminals::default()
             },
         );
         assert_eq!(captured.stdout, b"a\nb\n");
@@ -279,11 +314,12 @@ mod tests {
     fn a_timeout_ends_the_child() {
         // A child that is silent, and one that never stops writing.
         for script in ["exec sleep 5", "exec cat /dev/zero"] {
-            for terminals in EVERY_CHOICE {
+            for terminals in every_choice() {
                 let mut command = Command::new("sh");
                 command.args(["-c", script]);
                 let started = Instant::now();
-                let error = run(command, terminals, Duration::from_millis(100)).unwrap_err();
+                let error =
+                    run_in_terminals(command, terminals, Duration::from_millis(100)).unwrap_err();
                 assert_eq!(error.kind(), io::ErrorKind::TimedOut, "{script}");
                 assert!(started.elapsed() < Duration::from_secs(4), "{script}");
             }

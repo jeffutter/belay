@@ -1,5 +1,10 @@
 //! Test helpers for a tool built on belay: checks of its built binary, and
 //! assertions on the output of a command.
+//!
+//! [`check_binary`] covers what every tool shares. A tool adds its own checks,
+//! and [`run_in_terminals`] runs one command with a pseudo-terminal on the
+//! streams it names, which is how a tool tests what it does when standard input
+//! or an output stream is a terminal.
 
 mod assert;
 mod pty;
@@ -16,9 +21,8 @@ use belay_core::{AGENT_MARKERS, Category, ToolInfo};
 use serde_json::Value;
 use tempfile::TempDir;
 
-use crate::pty::{Captured, Terminals};
-
 pub use assert::{assert_error, assert_status};
+pub use pty::{Captured, Terminals, run_in_terminals};
 
 /// A built tool and two command lines to check it with.
 pub struct Binary<'a> {
@@ -32,14 +36,17 @@ pub struct Binary<'a> {
 }
 
 const PIPES: Terminals = Terminals {
+    stdin: false,
     stdout: false,
     stderr: false,
 };
 const STDOUT_TERMINAL: Terminals = Terminals {
+    stdin: false,
     stdout: true,
     stderr: false,
 };
 const STDERR_TERMINAL: Terminals = Terminals {
+    stdin: false,
     stdout: false,
     stderr: true,
 };
@@ -189,7 +196,7 @@ impl Checker<'_> {
         }
         command.args(args).envs(variables.iter().copied());
 
-        let captured = pty::run(command, terminals, TIMEOUT).unwrap_or_else(|error| {
+        let captured = pty::run_in_terminals(command, terminals, TIMEOUT).unwrap_or_else(|error| {
             panic!("{check}: {error}\narguments: {args:?}\nvariables: {variables:?}")
         });
         Run {

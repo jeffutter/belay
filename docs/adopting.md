@@ -362,6 +362,31 @@ fn the_binary_meets_the_shared_contract() {
 
 It needs the tool to have `skill [--check <PATH>]`, and it needs pseudo-terminals.
 
+`run_in_terminals` gives a command of your own the same terminals. It takes a `std::process::Command`, a `Terminals` saying which streams are pseudo-terminals, and a timeout, and returns the exit status and both output streams. A stream that isn't a terminal is a pipe, and standard input that isn't one is closed. It never writes to an input terminal, so a command that reads one waits for the timeout. A terminal stream reports each newline without the carriage return the terminal adds to it.
+
+```rust
+use std::{path::Path, process::Command, time::Duration};
+
+use belay_test::{Terminals, run_in_terminals};
+
+#[test]
+fn a_terminal_standard_input_is_refused_before_it_is_read() {
+    let mut command = Command::new(env!("CARGO_BIN_EXE_mytool"));
+    command.args(["submit", "-"]);
+    let captured = run_in_terminals(
+        command,
+        Terminals {
+            stdin: true,
+            ..Terminals::default()
+        },
+        Duration::from_secs(10),
+    )
+    .unwrap();
+
+    assert!(!captured.status.success());
+}
+```
+
 It cannot set up your tool's data, so write these tests yourself, with `assert_error` and `assert_status`. [`contract.rs`](../examples/sample/tests/contract.rs) shows each:
 
 * **Conflict:** a write from an old revision fails with `conflict` and doesn't change anything.
