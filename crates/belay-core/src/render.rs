@@ -25,6 +25,8 @@ pub trait Render: Report {
 /// result types returns one type and needs no wrapper of its own.
 pub struct Reply(Box<dyn Render>);
 
+// There is no `impl<T: Render> From<T> for Reply`: `Reply` is itself `Render`,
+// so it overlaps the standard `From<T> for T` (E0119). Use `Reply::new`.
 impl Reply {
     pub fn new<T: Render + 'static>(result: T) -> Self {
         Self(Box::new(result))
