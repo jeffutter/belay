@@ -12,7 +12,7 @@
 use std::fs::File;
 use std::io::{self, IsTerminal, Read};
 use std::marker::PhantomData;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 use belay_core::{Categorize, Category};
 use clap::{
@@ -597,6 +597,10 @@ impl<N: TextName> Shape for TitleFlag<N> {
 
 /// A required `PATH` positional for content taken as raw bytes: a file, a
 /// directory or `-` for standard input.
+///
+/// [`is_stdin`](Self::is_stdin) and [`path`](Self::path) say what the argument
+/// is without reading anything, so a command can refuse a `-` that is missing a
+/// companion flag before it drains a producer's pipe.
 #[derive(Debug, Clone)]
 pub struct ByteSource {
     path: PathBuf,
@@ -614,9 +618,23 @@ pub enum Source {
 impl ByteSource {
     const ID: &'static str = "path";
 
+    /// Whether the path is `-`, so that [`resolve`](Self::resolve) would read
+    /// standard input. Asking costs nothing, whereas resolving reads the whole
+    /// stream up to the limit. A command whose other arguments must be right
+    /// before standard input is touched checks this first.
+    pub fn is_stdin(&self) -> bool {
+        self.path.as_os_str() == STDIN
+    }
+
+    /// The path as the caller wrote it, `-` for standard input included. It has
+    /// not been opened or checked.
+    pub fn path(&self) -> &Path {
+        &self.path
+    }
+
     /// Reads standard input, up to `limit` bytes, if the path is `-`.
     pub fn resolve(self, input: &mut Input, limit: u64) -> Result<Source, TextError> {
-        if self.path.as_os_str() != STDIN {
+        if !self.is_stdin() {
             return Ok(Source::Path(self.path));
         }
         let mut read = || {

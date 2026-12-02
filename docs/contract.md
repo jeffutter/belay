@@ -132,7 +132,7 @@ A long text argument takes its value from the command line, from a file or from 
 * A file that cannot be read is a `usage` error that names the path.
 * An empty path, as in `--<field>-file ''`, is a `usage` error.
 
-A command that takes content as raw bytes has a required `PATH` argument. `-` reads standard input unchanged, which may be empty, up to the tool's limit, with the same refusal of a terminal and of a second read. Any other path is handed to the tool unchecked. An empty path is a `usage` error, as it is for `--db`.
+A command that takes content as raw bytes has a required `PATH` argument. `-` reads standard input unchanged, which may be empty, up to the tool's limit, with the same refusal of a terminal and of a second read. Any other path is handed to the tool unchecked. An empty path is a `usage` error, as it is for `--db`. A tool can ask whether the caller named `-`, and can name the path in a message, without reading anything, so that a misuse of standard input is refused before the stream is drained.
 
 ## Signals
 

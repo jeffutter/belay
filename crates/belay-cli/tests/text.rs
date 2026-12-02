@@ -1,6 +1,6 @@
 use std::fs;
 use std::io::{self, Cursor, Read};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 use belay_cli::{
     ByteSource, Input, MIB, OptionalPositionalText, PositionalText, RepeatedText, Source, TextArg,
@@ -156,6 +156,14 @@ fn bytes_of(args: &[&str], input: &mut Input, limit: u64) -> Result<Source, Text
         panic!("{args:?} is not a submit");
     };
     let source: Result<Source, TextError> = source.resolve(input, limit);
+    source
+}
+
+/// The `PATH` argument of a submit, as parsed and unresolved.
+fn source_of(args: &[&str]) -> ByteSource {
+    let Cli::Submit { source, .. } = parse(args) else {
+        panic!("{args:?} is not a submit");
+    };
     source
 }
 
@@ -626,6 +634,32 @@ fn byte_source_over_the_limit_is_invalid() {
         assert!(matches!(error.cause, TextCause::TooLong), "{error:?}");
         assert_eq!(error.category(), Category::Invalid);
     }
+}
+
+#[test]
+fn asking_a_byte_source_costs_nothing() {
+    // A tool that must refuse `-` before it drains a producer's pipe can ask
+    // which source the caller named, without resolving.
+    let dash = source_of(&["submit", "-"]);
+    assert!(dash.is_stdin());
+    assert_eq!(dash.path(), Path::new("-"));
+
+    let named = source_of(&["submit", "no/such/file"]);
+    assert!(!named.is_stdin());
+    assert_eq!(named.path(), Path::new("no/such/file"));
+
+    // Only the bare `-` means standard input, as in `resolve`.
+    let near = source_of(&["submit", "./-"]);
+    assert!(!near.is_stdin());
+    assert_eq!(near.path(), Path::new("./-"));
+
+    // Nothing was read: the same `Input` still holds its bytes.
+    let mut input = piped(b"abc");
+    assert!(source_of(&["submit", "-"]).is_stdin());
+    assert_eq!(
+        bytes_of(&["submit", "-"], &mut input, LIMIT).unwrap(),
+        Source::Stdin(b"abc".to_vec())
+    );
 }
 
 #[test]
