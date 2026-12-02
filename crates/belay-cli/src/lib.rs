@@ -16,6 +16,7 @@ mod text;
 mod usage;
 
 pub use global::{GlobalFlags, Globals, SharedArgs};
+pub use output::log_line;
 pub use parse::{Cli, Parsed, args_from_process, clear_empty_vars, env_from_process};
 pub use run_async::{CliError, run_async};
 pub use text::{

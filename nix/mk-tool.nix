@@ -5,6 +5,9 @@
 # replaces the default. `binary` must accept `skill` and `skill --check <PATH>`.
 # `clippyToml` is the tool's clippy.toml, which must hold every entry of belay's
 # lint list and may hold more.
+# `clippyTestArgs`, when set, adds a second clippy check (`clippy-tests`) with
+# those arguments, for a tool that lints its test code differently: pass
+# `--lib --bins -- -D warnings` as `clippyExtraArgs` and the test targets here.
 { pkgs
 , craneLib
 , src
@@ -13,6 +16,7 @@
 , binary ? pname
 , commonArgs ? { }
 , clippyExtraArgs ? "--all-targets -- -D warnings"
+, clippyTestArgs ? null
 , nextestExtraArgs ? ""
 , nativeCheckInputs ? [ ]
 , extraChecks ? { }
@@ -68,6 +72,11 @@ in
     nextest = craneLib.cargoNextest (args // {
       inherit cargoArtifacts nativeCheckInputs;
       cargoNextestExtraArgs = nextestExtraArgs;
+    });
+  } // lib.optionalAttrs (clippyTestArgs != null) {
+    clippy-tests = craneLib.cargoClippy (args // {
+      inherit cargoArtifacts;
+      cargoClippyExtraArgs = clippyTestArgs;
     });
   } // extraChecks;
 }

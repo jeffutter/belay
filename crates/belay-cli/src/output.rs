@@ -112,6 +112,17 @@ impl Cli {
     }
 }
 
+/// Writes one line of a log to standard error, for output that is neither a
+/// command's result nor a warning of it, such as a server's per-request line.
+/// A failed write is ignored: a log line must never fail the work it describes.
+pub fn log_line(text: &str) {
+    write_log_line(&mut io::stderr().lock(), text);
+}
+
+fn write_log_line(stream: &mut dyn Write, text: &str) {
+    let _ = write(stream, format!("{text}\n").as_bytes());
+}
+
 /// Writes all of `bytes` to a standard stream and flushes it.
 fn write(stream: &mut dyn Write, bytes: &[u8]) -> Result<(), CliError> {
     deliver(stream.write_all(bytes).and_then(|()| stream.flush()))
@@ -149,6 +160,24 @@ mod tests {
 
     use super::*;
     use crate::{Globals, Parsed};
+
+    #[test]
+    fn a_log_line_ends_with_a_newline_and_a_failed_write_is_ignored() {
+        let mut bytes = Vec::new();
+        write_log_line(&mut bytes, "serving");
+        assert_eq!(bytes, b"serving\n");
+
+        struct Broken;
+        impl Write for Broken {
+            fn write(&mut self, _: &[u8]) -> io::Result<usize> {
+                Err(io::ErrorKind::StorageFull.into())
+            }
+            fn flush(&mut self) -> io::Result<()> {
+                Ok(())
+            }
+        }
+        write_log_line(&mut Broken, "lost");
+    }
 
     const TOOL: ToolInfo = ToolInfo {
         name: "unit",

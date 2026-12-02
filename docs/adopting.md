@@ -112,7 +112,7 @@ fn main() -> ExitCode {
 
 Set `human_role` to `None`, and leave `human = ...` out of `global_args!`, for a tool that does not tell its callers apart.
 
-`Cli` gives the command what the process knows: `cli.caller()` (and `cli.caller_with_role(role)` for a command that always runs as one role), `cli.globals()`, `cli.env()`, `cli.format()`, `cli.style()` and `cli.cwd()`. Pass these facts into the logic. `cli.emit` writes a result before the command ends, as a server does when it is ready, and `cli.warn` writes a warning before a failure.
+`Cli` gives the command what the process knows: `cli.caller()` (and `cli.caller_with_role(role)` for a command that always runs as one role), `cli.globals()`, `cli.env()`, `cli.format()`, `cli.style()` and `cli.cwd()`. Pass these facts into the logic. `belay_cli::log_line(text)` writes one line to standard error for a server's per-request or start-up log, which is not a result or a warning; it ignores a failed write. `cli.emit` writes a result before the command ends, as a server does when it is ready, and `cli.warn` writes a warning before a failure.
 
 A command that waits runs inside `run_async`, which ends the process on SIGINT. A server builds its own runtime and handles its own signals, as `serve` in the sample does.
 
@@ -251,11 +251,12 @@ Copy [`crates/belay-cli/lints/clippy.toml`](../crates/belay-cli/lints/clippy.tom
 | `binary` | `pname` | Must accept `skill` and `skill --check <PATH>` |
 | `commonArgs` | `{ }` | crane arguments. `nativeBuildInputs` and `buildInputs` are appended to the defaults; every other key replaces the default |
 | `clippyExtraArgs` | `--all-targets -- -D warnings` | |
+| `clippyTestArgs` | `null` | When set, a second check `clippy-tests` runs clippy with these arguments. Use it to lint test code with some lints off: set `clippyExtraArgs` to `--lib --bins -- -D warnings` and this to `--tests -- -D warnings -A clippy::disallowed_methods -A clippy::disallowed_macros` |
 | `nextestExtraArgs` | empty | |
 | `nativeCheckInputs` | `[ ]` | Programs the tests need. This argument sets them for the `nextest` check |
 | `extraChecks` | `{ }` | Merged into `checks` |
 
-It returns `package`, `skill` (a directory with `SKILL.md`) and `checks`: `build`, `clippy`, `fmt`, `lints` (the lint list is complete), `nextest` and `skill`.
+It returns `package`, `skill` (a directory with `SKILL.md`) and `checks`: `build`, `clippy`, `clippy-tests` (only with `clippyTestArgs`), `fmt`, `lints` (the lint list is complete), `nextest` and `skill`.
 
 `lib.mkServiceModule` returns a Home Manager module that runs `<binary> <subcommand> --port <port>` as a systemd user service on Linux or a launchd agent on macOS.
 
