@@ -46,7 +46,7 @@ if (($#)); then
   expect 'private name' 1 'README.md:1:See docs/designs/x.md.'
   exit
 fi
-allowed='^(\.envrc|\.gitignore|\.github/.+|Cargo\.(toml|lock)|flake\.(nix|lock)|README\.md|LICENSE|AGENTS\.md|CLAUDE\.md|release\.toml|crates/.+|examples/.+|nix/.+|scripts/.+|docs/contract\.md|docs/adopting\.md|docs/adr/.+)$'
+allowed='^(\.envrc|\.gitignore|\.github/.+|Cargo\.(toml|lock)|flake\.(nix|lock)|README\.md|LICENSE|AGENTS\.md|CLAUDE\.md|release\.toml|crates/.+|examples/.+|nix/.+|scripts/.+|docs/contract\.md|docs/adopting\.md)$'
 private='docs/designs|review-archive|belay-design|belay-phase|belay-plan|concepts_brief|design_draft|_report[A-Za-z0-9._-]*\.md|/home/jeffutter'
 fail=0
 # grep exits 1 for "no match"; anything above that is an error and stops the check.

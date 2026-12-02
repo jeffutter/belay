@@ -25,7 +25,6 @@ Run commands from the repository root. Nix sees only files that git knows about,
 * Name the sample flake as `./examples/sample`. It reads files above its own directory, which a `path:` reference leaves out.
 * `check-core-deps.sh` runs cargo offline. Outside a Nix build, run `nix develop -c cargo fetch --locked` first.
 * The expected compiler messages in `crates/belay-macros/tests/ui/` depend on the toolchain of the development shell.
-* `scripts/check-inventory.sh SCREE_BIN CAIRN_BIN` compares the command line inventory in `crates/belay-cli/tests/inventory/` with scree 0.7.0 and cairn 0.3.0 binaries, which you have to supply. Run it in `nix develop`.
 
 CI (`.github/workflows/ci.yml`) runs the two flake checks, `nix build` of the sample, the sample build with cargo, `sample-current.sh` with and without `--self-test`, `check-lints.sh`, and the self-tests of `check-core-deps.sh` and `check-public.sh`.
 

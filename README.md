@@ -1,6 +1,6 @@
 # belay
 
-belay is a Rust library for command-line tools that both people and coding agents run. It holds the parts that should behave the same in every such tool: who is calling, how text gets in, how results and errors come out, and what the exit status means. It also generates the agent skill, the instructions file an agent reads to learn a tool, and it has supporting code for SQLite, git, finding a running server and packaging with Nix.
+belay is a Rust library for command-line tools that both people and coding agents run. It holds the parts that should behave the same in every such tool: who is calling, how text gets in, how results and errors come out, and what the exit status means. It also generates the agent skill, the instructions file an agent reads to learn a tool. Further crates handle SQLite, git and finding a running server, and Nix functions package a tool and its server.
 
 A tool calls belay. belay does not run the tool: domain logic, database schemas, user interfaces and `main` stay in the tool. belay is written for Linux and macOS and declares Rust 1.89 as its minimum version.
 
@@ -61,7 +61,7 @@ nix flake check ./examples/sample
 
 * [The contract](docs/contract.md): how a tool built on belay behaves.
 * [Adopting belay](docs/adopting.md): how to build a tool on it.
-* [Why a shared library](docs/adr/0001-adopt-a-shared-library.md).
+* The crate documentation, built with `nix develop -c cargo doc --workspace --no-deps --open`: every public type and function.
 
 ## License
 

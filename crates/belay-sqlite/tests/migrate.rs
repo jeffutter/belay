@@ -16,15 +16,15 @@ use belay_sqlite::{
     write,
 };
 
-/// Cairn's four schema steps.
-static CAIRN: [&str; 4] = [
-    include_str!("fixtures/cairn_v1.sql"),
-    include_str!("fixtures/cairn_v2.sql"),
-    include_str!("fixtures/cairn_v3.sql"),
-    include_str!("fixtures/cairn_v4.sql"),
+/// The four schema steps of a document review tool: a realistic history.
+static REVIEW: [&str; 4] = [
+    include_str!("fixtures/review_v1.sql"),
+    include_str!("fixtures/review_v2.sql"),
+    include_str!("fixtures/review_v3.sql"),
+    include_str!("fixtures/review_v4.sql"),
 ];
 
-const CAIRN_TABLES: [&str; 6] = [
+const REVIEW_TABLES: [&str; 6] = [
     "artifacts",
     "revisions",
     "blobs",
@@ -33,8 +33,8 @@ const CAIRN_TABLES: [&str; 6] = [
     "embeds",
 ];
 
-/// One row in each of cairn's tables, as they stand at version 3.
-const CAIRN_ROWS: &str = "
+/// One row in each of the review tool's tables, as they stand at version 3.
+const REVIEW_ROWS: &str = "
     INSERT INTO artifacts VALUES ('a1','markdown',NULL,'n',NULL,NULL,NULL,'t','t');
     INSERT INTO revisions VALUES ('a1',1,'agent','agent',NULL,'t');
     INSERT INTO blobs VALUES ('deadbeef',x'00');
@@ -175,7 +175,7 @@ fn a_fresh_database_is_created_current_and_configured() {
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("a/b/tool.db");
     let database = Database {
-        migrations: &CAIRN,
+        migrations: &REVIEW,
         setup: |conn| conn.pragma_update(None, "auto_vacuum", "FULL"),
     };
 
@@ -200,15 +200,15 @@ fn a_fresh_database_is_created_current_and_configured() {
 #[test]
 fn every_older_version_upgrades_to_the_newest() {
     let (_dir, fresh_path) = scratch();
-    let fresh = schema(&database(&CAIRN).open(&fresh_path).unwrap());
+    let fresh = schema(&database(&REVIEW).open(&fresh_path).unwrap());
 
-    for from in 0..CAIRN.len() {
+    for from in 0..REVIEW.len() {
         let (_dir, path) = scratch();
-        let old = database(&CAIRN[..from]).open(&path).unwrap();
+        let old = database(&REVIEW[..from]).open(&path).unwrap();
         assert_eq!(version(&old) as usize, from);
         drop(old);
 
-        let conn = database(&CAIRN).open(&path).unwrap();
+        let conn = database(&REVIEW).open(&path).unwrap();
         assert_eq!(version(&conn), 4, "from {from}");
         assert_eq!(schema(&conn), fresh, "from {from}");
     }
@@ -217,14 +217,14 @@ fn every_older_version_upgrades_to_the_newest() {
 #[test]
 fn rebuilding_a_parent_table_keeps_every_child_row() {
     let (_dir, path) = scratch();
-    let old = database(&CAIRN[..3]).open(&path).unwrap();
-    old.execute_batch(CAIRN_ROWS).unwrap();
+    let old = database(&REVIEW[..3]).open(&path).unwrap();
+    old.execute_batch(REVIEW_ROWS).unwrap();
     drop(old);
 
-    let conn = database(&CAIRN).open(&path).unwrap();
+    let conn = database(&REVIEW).open(&path).unwrap();
 
     assert_eq!(version(&conn), 4);
-    for table in CAIRN_TABLES {
+    for table in REVIEW_TABLES {
         assert_eq!(count(&conn, table), 1, "{table}");
     }
     assert_eq!(integer(&conn, "PRAGMA foreign_keys"), 1);
@@ -253,7 +253,7 @@ fn a_newer_database_is_refused_and_left_unchanged() {
     drop(conn);
     let before = fs::read(&path).unwrap();
 
-    let error = database(&CAIRN).open(&path).unwrap_err();
+    let error = database(&REVIEW).open(&path).unwrap_err();
 
     assert!(
         matches!(
@@ -278,11 +278,11 @@ fn a_newer_database_is_refused_and_left_unchanged() {
 /// foreign key refusal and checks that nothing changed.
 fn assert_upgrade_refused(migrations: &'static [&'static str], rows: &str, broken: usize) {
     let (_dir, path) = scratch();
-    let old = database(&CAIRN[..3]).open(&path).unwrap();
+    let old = database(&REVIEW[..3]).open(&path).unwrap();
     old.execute_batch("PRAGMA foreign_keys = OFF").unwrap();
     old.execute_batch(rows).unwrap();
     let schema_before = schema(&old);
-    let counts_before = CAIRN_TABLES.map(|table| count(&old, table));
+    let counts_before = REVIEW_TABLES.map(|table| count(&old, table));
     drop(old);
 
     let error = database(migrations).open(&path).unwrap_err();
@@ -310,35 +310,38 @@ fn assert_upgrade_refused(migrations: &'static [&'static str], rows: &str, broke
         )
     );
 
-    let conn = database(&CAIRN[..3]).open_read_only(&path).unwrap();
+    let conn = database(&REVIEW[..3]).open_read_only(&path).unwrap();
     assert_eq!(version(&conn), 3);
     assert_eq!(schema(&conn), schema_before);
-    assert_eq!(CAIRN_TABLES.map(|table| count(&conn, table)), counts_before);
+    assert_eq!(
+        REVIEW_TABLES.map(|table| count(&conn, table)),
+        counts_before
+    );
 }
 
 #[test]
 fn a_violation_already_present_stops_the_upgrade() {
-    let rows = format!("{CAIRN_ROWS} {ORPHAN_COMMENT}");
-    assert_upgrade_refused(&CAIRN, &rows, 1);
+    let rows = format!("{REVIEW_ROWS} {ORPHAN_COMMENT}");
+    assert_upgrade_refused(&REVIEW, &rows, 1);
 }
 
 #[test]
 fn a_violation_made_by_a_step_stops_the_upgrade() {
     static BREAKING: [&str; 5] = [
-        CAIRN[0],
-        CAIRN[1],
-        CAIRN[2],
-        CAIRN[3],
+        REVIEW[0],
+        REVIEW[1],
+        REVIEW[2],
+        REVIEW[3],
         "DELETE FROM revisions",
     ];
     // With foreign keys off the delete leaves the three child rows behind.
-    assert_upgrade_refused(&BREAKING, CAIRN_ROWS, 3);
+    assert_upgrade_refused(&BREAKING, REVIEW_ROWS, 3);
 }
 
 #[test]
 fn the_foreign_key_error_lists_at_most_ten_rows() {
     let rows = [ORPHAN_COMMENT; 12].join(";");
-    assert_upgrade_refused(&CAIRN, &rows, 12);
+    assert_upgrade_refused(&REVIEW, &rows, 12);
 }
 
 #[test]
@@ -501,7 +504,7 @@ fn read_only_opening_creates_nothing() {
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("sub/tool.db");
 
-    let error = database(&CAIRN).open_read_only(&path).unwrap_err();
+    let error = database(&REVIEW).open_read_only(&path).unwrap_err();
 
     assert!(matches!(error, Error::Sqlite(_)), "{error:?}");
     assert_eq!(fs::read_dir(dir.path()).unwrap().count(), 0);
@@ -510,9 +513,9 @@ fn read_only_opening_creates_nothing() {
 #[test]
 fn read_only_opening_accepts_an_old_version_without_changing_it() {
     let (_dir, path) = scratch();
-    drop(database(&CAIRN[..2]).open(&path).unwrap());
+    drop(database(&REVIEW[..2]).open(&path).unwrap());
     let database = Database {
-        migrations: &CAIRN,
+        migrations: &REVIEW,
         setup: |_| panic!("setup ran on a read-only connection"),
     };
 
@@ -526,9 +529,9 @@ fn read_only_opening_accepts_an_old_version_without_changing_it() {
 #[test]
 fn read_only_opening_refuses_a_newer_database() {
     let (_dir, path) = scratch();
-    drop(database(&CAIRN).open(&path).unwrap());
+    drop(database(&REVIEW).open(&path).unwrap());
 
-    let error = database(&CAIRN[..3]).open_read_only(&path).unwrap_err();
+    let error = database(&REVIEW[..3]).open_read_only(&path).unwrap_err();
 
     assert!(
         matches!(
@@ -547,7 +550,7 @@ fn report_describes_a_missing_database_without_creating_it() {
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("sub/tool.db");
 
-    let report = database(&CAIRN).report(&path);
+    let report = database(&REVIEW).report(&path);
 
     assert_eq!(report.path, path.to_str().unwrap());
     assert_eq!(report.schema_version, None);
@@ -559,14 +562,14 @@ fn report_describes_a_missing_database_without_creating_it() {
 #[test]
 fn report_compares_the_version_with_the_supported_one() {
     let (_dir, path) = scratch();
-    drop(database(&CAIRN[..3]).open(&path).unwrap());
+    drop(database(&REVIEW[..3]).open(&path).unwrap());
 
     for (supported, problem) in [
         (3, None),
         (4, Some("behind")),
         (2, Some("newer than supported")),
     ] {
-        let report = database(&CAIRN[..supported]).report(&path);
+        let report = database(&REVIEW[..supported]).report(&path);
         assert_eq!(report.schema_version, Some(3));
         assert_eq!(report.supported as usize, supported);
         assert_eq!(report.problem.as_deref(), problem);
@@ -578,7 +581,7 @@ fn report_gives_the_error_and_its_cause_for_an_unreadable_file() {
     let (_dir, path) = scratch();
     fs::write(&path, "this is not a database, only some text\n".repeat(20)).unwrap();
 
-    let report = database(&CAIRN).report(&path);
+    let report = database(&REVIEW).report(&path);
 
     assert_eq!(report.schema_version, None);
     let problem = report.problem.unwrap();
@@ -594,7 +597,7 @@ fn report_serializes_a_path_that_is_not_utf8() {
     // Not created: macOS refuses such a name.
     let path = dir.path().join(OsStr::from_bytes(b"\xff.db"));
     let diagnostics = Diagnostics {
-        database: Some(database(&CAIRN).report(&path)),
+        database: Some(database(&REVIEW).report(&path)),
         ..Diagnostics::default()
     };
 

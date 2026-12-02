@@ -105,7 +105,19 @@ fn main() -> ExitCode {
 
 Set `human_role` to `None`, and leave `human = ...` out of `global_args!`, for a tool that does not tell its callers apart.
 
-`Cli` gives the command what the process knows: `cli.caller()` (and `cli.caller_with_role(role)` for a command that always runs as one role), `cli.globals()`, `cli.env()`, `cli.format()`, `cli.style()` and `cli.cwd()`. Pass these facts into the logic. `cli.init_logging()` sends `tracing` events to standard error, at the level of `<PREFIX>_LOG` (default `info`); log with `tracing::info!` and the like, for a server's per-request or start-up lines, which are not a result or a warning. `cli.emit` writes a result before the command ends, as a server does when it is ready, and `cli.warn` writes a warning before a failure.
+`Cli` gives the command what the process knows. Pass these facts into the logic:
+
+* `cli.caller()`: role, author and session. `cli.caller_with_role(role)` is for a command that always runs as one role.
+* `cli.globals()`: the shared flags, such as `--db`.
+* `cli.env()`: the environment, as an `Env`.
+* `cli.format()` and `cli.style()`: the output format and whether to color text.
+* `cli.cwd()`: the working directory.
+
+`Cli` also writes for the command:
+
+* `cli.emit` writes a result before the command ends, as a server does when it is ready.
+* `cli.warn` writes a warning before a failure.
+* `cli.init_logging()` sends `tracing` events to standard error at the level in `<PREFIX>_LOG` (default `info`). Use `tracing::info!` and its siblings for lines that are neither a result nor a warning, such as a server's start-up and per-request lines.
 
 Commands that wait run inside `run_async`, which ends the process on SIGINT. A server builds its own runtime and stops on `belay_cli::shutdown_signal()`, which completes on SIGINT or SIGTERM. Call it before the result that says the server is ready, as `serve` in the sample does.
 
@@ -161,7 +173,7 @@ fn body(put: Put) -> Result<String, belay_cli::TextError> {
 
 `ByteSource` takes no `text_name!`, and its `resolve` takes the limit as an argument. A text name must not be the name of a shared flag. When a command has several of these, create one `Input` and pass it to each `resolve`, so that a second read of standard input is refused.
 
-`resolve` fails with a `TextError`. Its `field` is the argument (`TextName::NAME`, or `path` for a `ByteSource`) and its `cause`, a `TextCause`, says what went wrong. The error's own text is the field, and belay appends the cause. A caller doesn't need a wrapper to name the argument: `description: the input is empty`.
+`resolve` fails with a `TextError`. Its `field` is the argument (`TextName::NAME`, or `path` for a `ByteSource`) and its `cause`, a `TextCause`, says what went wrong. The error's own text is the field, and belay appends the cause. The tool doesn't need a wrapper to produce `description: the input is empty`.
 
 ## 5. Return results that report and render
 
@@ -182,7 +194,11 @@ A command with several result types returns a `Reply`. It holds any `Render` val
 ## 6. Add a server, database and skill as needed
 
 * **Database:** describe the schema as a `belay_sqlite::Database` and resolve the path with `resolve_path`. Every write goes through `belay_sqlite::write`.
-* **Git scope:** `belay_git::detect` gives a `Scope`, and `Scope::root()` gives its root checkout (`None` for `Scope::None`); a directory that does not exist is `Scope::None`, which lets a caller reference a removed project root. `head` gives the sha and branch of a checkout, `resolve_commit` turns a revision into a full hash (a revision that starts with `-` is refused), and `worktrees` lists a repository's worktrees as canonical paths, leaving out prunable ones. Each gives `None` or an empty list for a missing directory or one outside a repository, and an error only when git cannot be started.
+* **Git:** each function below gives `None`, `Scope::None` or an empty list for a missing directory or one outside a repository. It fails only when git cannot be started or reports a path it cannot use.
+  * `belay_git::detect` gives a `Scope`. `Scope::root()` gives its root checkout, or `None` for `Scope::None`.
+  * `head` gives the commit hash and branch of a checkout.
+  * `resolve_commit` turns a revision into a full commit hash. A revision that starts with `-` gives `None`, so it cannot pass as an option to git.
+  * `worktrees` lists a repository's worktrees as canonical paths, leaving out prunable ones.
 * **Server:** the `belay-discovery` crate documentation gives the startup order: 1. claim, 2. bind your listeners, 3. bind the socket, 4. run the answerer, and 5. drop the socket last. Clients use `query`. A `ServerStatus<T>` is a result a command can return as it is. Give `T` a `belay_discovery::StatusText` (the text form, such as the URL) and `Reply::new(status)` prints the status as JSON, or `T`'s text.
 * **Skill:** build a `belay_skill::Skill` from a template and the command records, and give the tool the command `skill [--check <PATH>]`.
 
@@ -268,8 +284,6 @@ It returns `package`, `skill` (a directory with `SKILL.md`) and `checks`: `build
 | `path` | none; a function from `pkgs` to the packages the server runs by name |
 
 The module defines `services.<optionName>` with `enable`, `package` (default: the flake's default package), `port` and `extraArgs`. It sets `<PREFIX>_DB` to `<XDG data home>/<pname>/<pname>.db`, so `pname` must be the tool's name for the server and the command line to find the same database.
-
-`scripts/sample-current.sh` in belay's repository is for belay's own sample. A tool does not need it.
 
 ## 9. Use the workflows
 

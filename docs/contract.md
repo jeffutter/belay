@@ -2,7 +2,7 @@
 
 How a tool built on belay behaves toward its callers. `<PREFIX>` is the tool's environment variable prefix, such as `SAMPLE`, and `<name>` is the tool's name.
 
-Some of this holds only when the tool uses the matching part of belay as [Adopting belay](adopting.md) describes. A tool's own logic can break it.
+belay guarantees a rule only when the tool uses the matching part of belay, as [Adopting belay](adopting.md) describes. The tool's own logic can still break a rule.
 
 ## Exit statuses
 
@@ -14,7 +14,7 @@ Some of this holds only when the tool uses the matching part of belay as [Adopti
 | 3 | `not_found` | Missing target or no running server | Check the id, or start the server |
 | 4 | `invalid`, `refused` | Content rejected, or a rule forbids the action | Read the message. Do not retry unchanged |
 | 5 | `conflict` | Another writer got there first | Read the current state, merge, then retry. Do not drop the check that failed |
-| 6 | | Retired, never assigned | |
+| 6 | | Unused | |
 | 7 | | Timed out, and a result is printed | Run the command again to keep waiting |
 | 8 | `storage`, `busy` | Database, schema or file system error | Retry once if the code is `busy`. Otherwise report it |
 
@@ -188,7 +188,7 @@ For a linked worktree, `core.worktree` of the shared git directory names the roo
 * A linked worktree of a bare repository whose directory is named `.git` is a **worktree** whose root is the parent of that directory, although nothing is checked out there. The bare directory and its parent are themselves **none**.
 * When `core.worktree` names a directory that does not exist, git cannot read the setting. The main checkout of that repository is **none**. A linked worktree treats the setting as unset: its root is the parent of a git directory named `.git`, and otherwise the scope is **none**.
 
-Failing to start git (it is not installed, or the directory is missing), a reported path that cannot be resolved, and a path that holds a newline are `storage` errors. Git inherits the environment, so `GIT_DIR` and `GIT_WORK_TREE` apply.
+A directory that does not exist is **none**, so a caller may pass a project root that has been removed. The answer is a `storage` error when git cannot be started because it is not installed. It is also a `storage` error when git reports a path that cannot be resolved or that contains a newline. Git inherits the environment, so `GIT_DIR` and `GIT_WORK_TREE` apply.
 
 ## Server discovery
 
@@ -224,7 +224,7 @@ hash: <SHA-256 of the body, in hexadecimal>
 
 The file ends with one newline and is printed unchanged in both formats.
 
-The body is the tool's template with each `{{slot}}` replaced. Two slots are built in and, like every slot the tool defines, must be used: `reference` and `input`, which shows how to pass long text through a heredoc. The reference holds the global flags, then a section for each command that the tool's records put in the skill (usage line, description and arguments), then the exit table without status 6. A tool may replace the advice for a status.
+The body is the tool's template with each `{{slot}}` replaced. The template must use every slot, including the built-in `reference` and `input`. `input` shows how to pass long text through a heredoc. The reference holds the global flags, then a section for each command that the tool's records put in the skill (usage line, description and arguments), then the exit table without status 6. A tool may replace the advice for a status.
 
 A check compares a file byte for byte and prints the path with its state:
 

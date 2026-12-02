@@ -1,7 +1,8 @@
-# Evaluates the service modules of two tools, scree and cairn, in a Linux and a
-# Darwin home against Home Manager's option definitions. Every field is asserted
-# during evaluation, so neither home is built. On a Linux host the unit files of
-# a host home are also built, checked and copied to $out.
+# Evaluates the service modules of two tools, one with `restartSec` and `path`
+# and one without, in a Linux and a Darwin home against Home Manager's option
+# definitions. Every field is asserted during evaluation, so neither home is
+# built. On a Linux host the unit files of a host home are also built, checked
+# and copied to $out.
 { pkgs, nixpkgs, home-manager }:
 let
   inherit (pkgs) lib;
@@ -10,27 +11,27 @@ let
   tools = [
     {
       args = {
-        optionName = "scree-web";
-        pname = "scree";
-        envPrefix = "SCREE";
+        optionName = "notes-web";
+        pname = "notes";
+        envPrefix = "NOTES";
         subcommand = "web";
         defaultPort = 7733;
-        description = "scree web server";
+        description = "notes web server";
         restartSec = "5";
         path = pkgs: [ pkgs.git ];
       };
-      logName = "scree-web";
+      logName = "notes-web";
     }
     {
       args = {
-        optionName = "cairn";
-        pname = "cairn";
-        envPrefix = "CAIRN";
+        optionName = "review";
+        pname = "review";
+        envPrefix = "REVIEW";
         subcommand = "serve";
         defaultPort = 7878;
-        description = "cairn review server";
+        description = "review server";
       };
-      logName = "cairn";
+      logName = "review";
     }
   ];
 
@@ -67,7 +68,7 @@ let
   testsFor = tool:
     let
       inherit (tool.args) optionName pname envPrefix subcommand defaultPort description;
-      isScree = pname == "scree";
+      hasExtras = tool.args ? restartSec;
       message = "services.${optionName} supports only macOS (launchd) and Linux (a systemd user service)";
       assertionsOf = config: builtins.filter (a: a.message == message) config.assertions;
 
@@ -128,11 +129,13 @@ let
           Service = {
             ExecStart = [ "${exec "x86_64-linux"} \"--bind\" \"0.0.0.0\"" ];
             Restart = "always";
-            Environment =
-              lib.optional isScree
+            # The module writes the variables in name order.
+            Environment = lib.sort lib.lessThan (
+              lib.optional hasExtras
                 "PATH=${linuxGit}/bin:/run/current-system/sw/bin:/usr/local/bin:/usr/bin:/bin"
-              ++ [ linuxDb ];
-          } // lib.optionalAttrs isScree { RestartSec = "5"; };
+              ++ [ linuxDb ]
+            );
+          } // lib.optionalAttrs hasExtras { RestartSec = "5"; };
           Install.WantedBy = [ "default.target" ];
           launchd = false;
         };
@@ -166,7 +169,7 @@ let
           KeepAlive = true;
           EnvironmentVariables = {
             "${envPrefix}_DB" = "/Users/tester/.local/share/${pname}/${pname}.db";
-          } // lib.optionalAttrs isScree { PATH = "${darwinGit}/bin:/usr/bin:/bin"; };
+          } // lib.optionalAttrs hasExtras { PATH = "${darwinGit}/bin:/usr/bin:/bin"; };
           StandardOutPath = "/Users/tester/Library/Logs/${tool.logName}.log";
           StandardErrorPath = "/Users/tester/Library/Logs/${tool.logName}.err.log";
           systemd = false;
