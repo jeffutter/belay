@@ -84,13 +84,13 @@ Roles guard against mistakes. They are not a security boundary: any caller can p
 4. the human side, if standard input and standard output are both terminals
 5. `agent`
 
-On the command line, a `<PREFIX>_ROLE` with any other value is a `usage` error, even when `--role` is given.
+A `<PREFIX>_ROLE` with any other value is a `usage` error, even when `--role` is given.
 
 **Author** is the first of `--author`, `<PREFIX>_AUTHOR` and the name of the role.
 
 **Session** is the first of `--session`, `<PREFIX>_SESSION` and `CLAUDE_CODE_SESSION_ID`. It may be absent. belay records whether the session was named for this tool, by the flag or by the tool's variable.
 
-An empty `--author` or `--session` counts as absent. A variable that is set but empty counts as unset, markers included. A `<PREFIX>_AUTHOR` or `<PREFIX>_SESSION` that is not valid UTF-8 is a `usage` error on the command line, even when the flag is given.
+An empty `--author` or `--session` counts as absent. A variable that is set but empty counts as unset, markers included. A `<PREFIX>_AUTHOR` or `<PREFIX>_SESSION` that is not valid UTF-8 is a `usage` error, even when the flag is given.
 
 A command's record says whether it is limited to one role. The tool's logic enforces the limit.
 
@@ -108,7 +108,7 @@ The role plays no part. The stream in step 4 is standard output for results and 
 
 ## Shared flags
 
-`--db <DB>`, `--json` and `--text`, and in a tool with identity `--role`, `--author` and `--session`, are accepted at every command level. A value typed on the command line is used instead of the environment variable. An empty `<PREFIX>_` variable is removed at the start of the process, so it counts as unset.
+`--db <DB>`, `--json` and `--text`, and in a tool with identity `--role`, `--author` and `--session`, are accepted at every command level. A value typed on the command line is used instead of the environment variable. belay reads the `<PREFIX>_` variables itself, not `clap`, and an empty one counts as unset.
 
 ## Text input
 

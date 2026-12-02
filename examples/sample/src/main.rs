@@ -11,7 +11,7 @@ use std::time::Duration;
 
 use belay_cli::{
     Cli, CliError, Input, MIB, Parsed, PositionalText, TextError, args_from_process,
-    clear_empty_vars, env_from_process, run_async, text_name,
+    env_from_process, run_async, text_name,
 };
 use belay_core::{
     Categorize, Category, Diagnostics, FormatReport, NoProgress, Render, RoleReport, Specs, Style,
@@ -203,8 +203,6 @@ impl Categorize for MainError {
 }
 
 fn main() -> ExitCode {
-    // SAFETY: first in `main`, so no other thread exists.
-    unsafe { clear_empty_vars(TOOL.env_prefix) };
     let (cli, root) = match Cli::parse::<Root>(&TOOL, args_from_process(), env_from_process()) {
         Ok(parsed) => parsed,
         Err(status) => return status,

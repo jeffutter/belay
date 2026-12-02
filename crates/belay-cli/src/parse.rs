@@ -40,9 +40,9 @@ impl Cli {
     /// Parses `args`, whose first item is the program name, into the tool's root
     /// command `A`, and settles the output format and the caller.
     ///
-    /// `clap` reads the process environment itself, while the identity and the
-    /// format come from `env`. A tool passes [`args_from_process`] and
-    /// [`env_from_process`] so that the two agree.
+    /// The identity and the format come from `env`; `clap` does not read the
+    /// process environment. A tool passes [`args_from_process`] and
+    /// [`env_from_process`].
     ///
     /// # Errors
     ///
@@ -79,6 +79,7 @@ impl Cli {
             let format = decide(env.stdout_tty)?;
             let (error_format, _) = decide(env.stderr_tty)?;
             let flags = globals.identity.clone().unwrap_or_default();
+            check_identity_variables(tool, &env)?;
             let caller = resolve(tool, &flags, &env, true)?;
             Ok((format, error_format, caller))
         };
@@ -209,25 +210,33 @@ pub fn env_from_process() -> Env {
     }
 }
 
-/// Removes every empty variable named `<prefix>_*` from this process, so that
-/// an empty variable counts as unset to `clap`, which reads the environment
-/// itself and rejects an empty value for some arguments.
-///
-/// Call it first in `main`.
-///
-/// # Safety
-///
-/// No other thread may exist: this changes the environment of the process.
-pub unsafe fn clear_empty_vars(prefix: &str) {
-    let prefix = format!("{prefix}_");
-    let empty: Vec<OsString> = std::env::vars_os()
-        .filter(|(name, value)| {
-            value.is_empty() && name.as_encoded_bytes().starts_with(prefix.as_bytes())
-        })
-        .map(|(name, _)| name)
-        .collect();
-    for name in empty {
-        // SAFETY: the caller guarantees that no other thread exists.
-        unsafe { std::env::remove_var(name) };
+/// Refuses a `<PREFIX>_ROLE`, `_AUTHOR` or `_SESSION` that cannot be used, even
+/// when a flag makes the variable unnecessary, so that a mistake in the
+/// environment does not hide behind a flag. An empty value is unset. A tool
+/// without a human role has no such variables.
+fn check_identity_variables(tool: &ToolInfo, env: &Env) -> Result<(), ResolveError> {
+    let Some(human) = tool.human_role else {
+        return Ok(());
+    };
+    for suffix in ["ROLE", "AUTHOR", "SESSION"] {
+        let variable = format!("{}_{suffix}", tool.env_prefix);
+        let Some(value) = env.get_os(&variable) else {
+            continue;
+        };
+        let Some(text) = value.to_str() else {
+            return Err(ResolveError::BadValue {
+                variable,
+                value: value.to_string_lossy().into_owned(),
+                expected: "valid UTF-8".to_owned(),
+            });
+        };
+        if suffix == "ROLE" && text != "agent" && text != human {
+            return Err(ResolveError::BadValue {
+                variable,
+                value: text.to_owned(),
+                expected: format!("agent or {human}"),
+            });
+        }
     }
+    Ok(())
 }

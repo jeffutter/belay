@@ -127,6 +127,53 @@ fn a_database_variable_that_is_not_utf8_arrives_unchanged() {
 }
 
 #[test]
+fn empty_variables_count_as_unset_for_every_shared_flag() {
+    let empty = [
+        ("BELAYTT_DB", ""),
+        ("BELAYTT_ROLE", ""),
+        ("BELAYTT_AUTHOR", ""),
+        ("BELAYTT_SESSION", ""),
+    ];
+    let run = run(TOOL, &["caller"], &empty);
+    assert_eq!(run.status, Some(0), "{}", run.stderr);
+    assert_eq!(run.out_json()["author"], "agent");
+    assert_eq!(run.out_json()["role_reason"], "default");
+}
+
+#[test]
+fn a_bad_role_variable_is_a_usage_error_even_with_the_flag() {
+    run(
+        TOOL,
+        &["--role", "agent", "caller"],
+        &[("BELAYTT_ROLE", "bogus")],
+    )
+    .json_usage();
+}
+
+#[test]
+fn an_identity_variable_that_is_not_utf8_is_a_usage_error_even_with_the_flag() {
+    for variable in ["BELAYTT_ROLE", "BELAYTT_AUTHOR", "BELAYTT_SESSION"] {
+        let value = OsString::from_vec(b"a\xff".to_vec());
+        let run: Run = command(TOOL)
+            .args([
+                "--author",
+                "ada",
+                "--session",
+                "s",
+                "--role",
+                "agent",
+                "caller",
+            ])
+            .env(variable, &value)
+            .output()
+            .unwrap()
+            .into();
+        let message = run.json_usage();
+        assert!(message.contains(variable), "{message}");
+    }
+}
+
+#[test]
 fn the_database_flag_holds_only_what_was_typed() {
     let variable = [("BELAYTT_DB", "a.db")];
     let only_variable = run(TOOL, &["global-db"], &variable);

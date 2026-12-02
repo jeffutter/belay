@@ -233,15 +233,15 @@ fn help_names_each_environment_variable() {
 }
 
 #[test]
-fn the_valued_flags_read_their_variables_and_have_no_default() {
+fn the_valued_flags_leave_their_variables_to_belay_and_have_no_default() {
     let command = Cli::<Human>::command();
     for id in ["db", "role", "author", "session"] {
         let arg = command
             .get_arguments()
             .find(|arg| arg.get_id() == id)
             .unwrap();
-        let name = format!("BELAYT_{}", id.to_uppercase());
-        assert_eq!(arg.get_env().and_then(|env| env.to_str()), Some(&*name));
+        // `clap` would reject an empty value, where belay treats it as unset.
+        assert!(arg.get_env().is_none(), "{id}");
         assert!(arg.get_default_values().is_empty(), "{id}");
     }
 }

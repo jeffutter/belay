@@ -108,17 +108,18 @@ fn shared(id: &'static str) -> Arg {
     Arg::new(id).long(id).global(true)
 }
 
-/// A shared flag whose value can also come from `<PREFIX>_<VALUE_NAME>`.
+/// A shared flag whose value can also come from `<PREFIX>_<VALUE_NAME>`. The
+/// variable is not an `env` of the argument: `clap` would read the process
+/// environment itself and reject an empty value, where belay reads the
+/// variable from its [`Env`](belay_core::Env), in which empty is unset.
 fn valued<T: GlobalFlags>(id: &'static str, value_name: &'static str, help: &'static str) -> Arg {
     shared(id)
         .value_name(value_name)
-        .help(help)
-        .env(format!("{}_{value_name}", T::ENV_PREFIX))
+        .help(format!("{help} (`{}_{value_name}`)", T::ENV_PREFIX))
 }
 
-/// A switch for the output format `--<id>`. The environment variable for the
-/// format is not an `env` of the switch: one variable chooses between two
-/// switches.
+/// A switch for the output format `--<id>`. One variable chooses between the
+/// two switches.
 fn format_switch<T: GlobalFlags>(id: &'static str, label: &str) -> Arg {
     shared(id)
         .action(ArgAction::SetTrue)

@@ -2,11 +2,10 @@
 //!
 //! A tool's `main` does these, in this order:
 //!
-//! 1. `unsafe { clear_empty_vars(TOOL.env_prefix) }`, as its first statement.
-//! 2. [`Cli::parse`] with [`args_from_process`] and [`env_from_process`]. On
+//! 1. [`Cli::parse`] with [`args_from_process`] and [`env_from_process`]. On
 //!    `Err`, return that status.
-//! 3. Run the command, inside [`run_async`] if it waits.
-//! 4. Return [`Cli::finish`] of its result.
+//! 2. Run the command, inside [`run_async`] if it waits.
+//! 3. Return [`Cli::finish`] of its result.
 
 mod global;
 mod logging;
@@ -17,7 +16,7 @@ mod text;
 mod usage;
 
 pub use global::{GlobalFlags, Globals, SharedArgs};
-pub use parse::{Cli, Parsed, args_from_process, clear_empty_vars, env_from_process};
+pub use parse::{Cli, Parsed, args_from_process, env_from_process};
 pub use run_async::{CliError, run_async};
 pub use text::{
     ByteSource, Input, MIB, OptionalPositionalText, PositionalText, RepeatedText, Source, TextArg,

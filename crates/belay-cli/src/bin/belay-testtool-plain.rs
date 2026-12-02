@@ -4,7 +4,7 @@ mod shared;
 
 use std::process::ExitCode;
 
-use belay_cli::{Globals, Parsed, clear_empty_vars};
+use belay_cli::{Globals, Parsed};
 use belay_core::ToolInfo;
 use clap::Parser;
 
@@ -33,7 +33,5 @@ impl Parsed for Root {
 }
 
 fn main() -> ExitCode {
-    // SAFETY: first in `main`, so no other thread exists.
-    unsafe { clear_empty_vars(TOOL.env_prefix) };
     shared::run(&TOOL, |root: Root| root.command)
 }

@@ -22,15 +22,14 @@ Add `belay-sqlite`, `belay-git` and `belay-discovery` the same way when the tool
 
 ## 2. Write `main` in order
 
-1. `unsafe { clear_empty_vars(TOOL.env_prefix) }`, as the first statement. It changes the process environment, so no other thread may exist yet.
-2. `Cli::parse` with `args_from_process()` and `env_from_process()`. On `Err`, return that status.
-3. Run the command, inside `run_async` if it waits.
-4. Return `cli.finish` of its result.
+1. `Cli::parse` with `args_from_process()` and `env_from_process()`. On `Err`, return that status.
+2. Run the command, inside `run_async` if it waits.
+3. Return `cli.finish` of its result.
 
 ```rust
 use std::process::ExitCode;
 
-use belay_cli::{Cli, Parsed, args_from_process, clear_empty_vars, env_from_process};
+use belay_cli::{Cli, Parsed, args_from_process, env_from_process};
 use belay_core::{Render, Report, Status, Style, ToolInfo, Warning};
 use clap::{CommandFactory, Parser, Subcommand};
 
@@ -94,8 +93,6 @@ impl Render for Greeting {
 }
 
 fn main() -> ExitCode {
-    // SAFETY: first in `main`, so no other thread exists.
-    unsafe { clear_empty_vars(TOOL.env_prefix) };
     let (cli, root) = match Cli::parse::<Root>(&TOOL, args_from_process(), env_from_process()) {
         Ok(parsed) => parsed,
         Err(status) => return status,
