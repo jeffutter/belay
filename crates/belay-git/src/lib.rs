@@ -25,6 +25,14 @@ pub enum Scope {
 }
 
 impl Scope {
+    /// The root checkout of the repository, or `None` outside one.
+    pub fn root(&self) -> Option<&Path> {
+        match self {
+            Self::None => None,
+            Self::Checkout { root } | Self::Worktree { root, .. } => Some(root),
+        }
+    }
+
     /// The scope as diagnostics show it. A byte of a path that is not UTF-8
     /// becomes U+FFFD, so a shown path cannot always be passed back.
     pub fn report(&self) -> ScopeReport {

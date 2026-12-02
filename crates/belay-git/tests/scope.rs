@@ -468,3 +468,18 @@ fn a_report_names_the_kind_and_the_paths() {
         )
     );
 }
+
+#[test]
+fn root_is_the_root_checkout_or_none() {
+    let root = PathBuf::from("/repo");
+    assert_eq!(Scope::None.root(), None);
+    assert_eq!(
+        Scope::Checkout { root: root.clone() }.root(),
+        Some(root.as_path())
+    );
+    let worktree = Scope::Worktree {
+        root: root.clone(),
+        worktree: PathBuf::from("/repo-wt"),
+    };
+    assert_eq!(worktree.root(), Some(root.as_path()));
+}
