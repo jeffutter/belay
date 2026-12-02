@@ -37,7 +37,7 @@ The crates are in `crates/`. These are their normal dependencies; each `Cargo.to
 |---|---|
 | `belay-core` | `belay-macros`, `serde`, `serde_json`, `thiserror` |
 | `belay-macros` | `heck`, `proc-macro2`, `quote`, `syn` |
-| `belay-cli` | `belay-core`, `clap`, `serde`, `serde_json`, `signal-hook`, `thiserror`, `tokio` |
+| `belay-cli` | `belay-core`, `clap`, `serde`, `serde_json`, `signal-hook`, `thiserror`, `tokio`, `tracing`, `tracing-subscriber` |
 | `belay-sqlite` | `belay-core`, `rusqlite`, `rusqlite_migration`, `thiserror` |
 | `belay-git` | `belay-core`, `thiserror` |
 | `belay-discovery` | `belay-core`, `serde`, `serde_json`, `thiserror`, `tokio` |

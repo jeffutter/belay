@@ -112,7 +112,7 @@ fn main() -> ExitCode {
 
 Set `human_role` to `None`, and leave `human = ...` out of `global_args!`, for a tool that does not tell its callers apart.
 
-`Cli` gives the command what the process knows: `cli.caller()` (and `cli.caller_with_role(role)` for a command that always runs as one role), `cli.globals()`, `cli.env()`, `cli.format()`, `cli.style()` and `cli.cwd()`. Pass these facts into the logic. `belay_cli::log_line(text)` writes one line to standard error for a server's per-request or start-up log, which is not a result or a warning; it ignores a failed write. `cli.emit` writes a result before the command ends, as a server does when it is ready, and `cli.warn` writes a warning before a failure.
+`Cli` gives the command what the process knows: `cli.caller()` (and `cli.caller_with_role(role)` for a command that always runs as one role), `cli.globals()`, `cli.env()`, `cli.format()`, `cli.style()` and `cli.cwd()`. Pass these facts into the logic. `cli.init_logging()` sends `tracing` events to standard error, at the level of `<PREFIX>_LOG` (default `info`); log with `tracing::info!` and the like, for a server's per-request or start-up lines, which are not a result or a warning. `cli.emit` writes a result before the command ends, as a server does when it is ready, and `cli.warn` writes a warning before a failure.
 
 A command that waits runs inside `run_async`, which ends the process on SIGINT. A server builds its own runtime and handles its own signals, as `serve` in the sample does.
 
