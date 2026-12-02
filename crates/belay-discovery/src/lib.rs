@@ -37,7 +37,9 @@ use std::{
     time::{Duration, Instant},
 };
 
-use belay_core::{Categorize, Category, ErrorBody, ServerReport};
+use belay_core::{
+    Categorize, Category, ErrorBody, Render, Report, ServerReport, Status, Style, Warning,
+};
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
 use serde_json::{Map, Value};
 use tokio::io::{AsyncBufReadExt, AsyncReadExt, AsyncWriteExt};
@@ -79,6 +81,34 @@ impl<T> ServerStatus<T> {
             pid: Some(std::process::id()),
             app,
         }
+    }
+}
+
+/// The text form of a tool's own status fields, for printing a
+/// [`ServerStatus<T>`] as a command result (`T: StatusText`).
+pub trait StatusText {
+    /// What `status` prints in the text format, such as the URL of the server.
+    fn text(&self) -> String;
+}
+
+impl<T> Report for ServerStatus<T> {
+    fn status(&self) -> Status {
+        Status::Done
+    }
+
+    fn warnings(&self) -> &[Warning] {
+        &[]
+    }
+}
+
+/// The JSON form is the status itself; the text form is `T`'s.
+impl<T: Serialize + StatusText> Render for ServerStatus<T> {
+    fn json(&self) -> serde_json::Result<String> {
+        serde_json::to_string(self)
+    }
+
+    fn text(&self, _: &Style) -> String {
+        self.app.text()
     }
 }
 

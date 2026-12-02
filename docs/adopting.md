@@ -181,7 +181,7 @@ A command with several result types returns a `Reply`, which holds any `Render` 
 
 * **Database:** describe the schema as a `belay_sqlite::Database`, resolve the path with `resolve_path`, and run every write through `belay_sqlite::write`.
 * **Git scope:** `belay_git::detect` gives a `Scope`; a directory that does not exist is `Scope::None`, so a caller can name a removed project root. `head` gives the sha and branch of a checkout, `resolve_commit` turns a revision into a full hash (a revision that starts with `-` is refused), and `worktrees` lists a repository's worktrees as canonical paths, leaving out prunable ones. Each gives `None` or an empty list for a missing directory or one outside a repository, and an error only when git cannot be started.
-* **Server:** follow the order in the `belay-discovery` crate documentation: claim, bind your listeners, bind the socket, run the answerer, and drop the socket last. Clients use `query`.
+* **Server:** follow the order in the `belay-discovery` crate documentation: claim, bind your listeners, bind the socket, run the answerer, and drop the socket last. Clients use `query`. A `ServerStatus<T>` is a result a command can return as it is: implement `belay_discovery::StatusText` for `T` (the text form, such as the URL) and `Reply::new(status)` prints the status as JSON, or `T`'s text.
 * **Skill:** build a `belay_skill::Skill` from a template and the command records, and give the tool the command `skill [--check <PATH>]`.
 
 ## 7. Copy the lint list

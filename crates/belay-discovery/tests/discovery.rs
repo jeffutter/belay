@@ -11,8 +11,8 @@ use std::{
     time::{Duration, Instant},
 };
 
-use belay_core::{Categorize, Category, ServerReport};
-use belay_discovery::{Bound, Claim, Error, ServerStatus, query, report};
+use belay_core::{Categorize, Category, Render, Report, ServerReport, Status, Style};
+use belay_discovery::{Bound, Claim, Error, ServerStatus, StatusText, query, report};
 use serde::{Deserialize, Serialize};
 use tempfile::TempDir;
 use tokio::runtime::Runtime;
@@ -444,4 +444,24 @@ fn the_answering_future_can_move_between_threads() {
     let bound = Claim::acquire(&db).unwrap().bind().unwrap();
     let status = ServerStatus::current("1.2.3", app());
     send(&bound.answerer(&status).unwrap().run());
+}
+
+impl StatusText for App {
+    fn text(&self) -> String {
+        self.url.clone()
+    }
+}
+
+#[test]
+fn a_server_status_renders_as_a_command_result() {
+    let status = ServerStatus::current("1.2.3", app());
+    let pid = std::process::id();
+    assert_eq!(
+        status.json().unwrap(),
+        format!(r#"{{"version":"1.2.3","pid":{pid},"url":"http://127.0.0.1:7","port":7}}"#)
+    );
+    assert_eq!(status.text(&Style { color: false }), "http://127.0.0.1:7");
+    assert_eq!(status.raw(), None);
+    assert_eq!(Report::status(&status), Status::Done);
+    assert!(status.warnings().is_empty());
 }
