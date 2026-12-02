@@ -156,6 +156,24 @@ fn the_identity_variables_are_reported_as_variables() {
 }
 
 #[test]
+fn a_forced_role_beats_the_flag_the_variable_and_a_marker() {
+    let env = [("BELAYTT_ROLE", "agent"), ("CLAUDECODE", "1")];
+    let caller = run(TOOL, &["caller-as-human", "--role", "agent"], &env).out_json();
+    assert_eq!(caller["role"], "human");
+    assert_eq!(caller["role_reason"], "flag");
+    assert_eq!(caller["author"], "human");
+}
+
+#[test]
+fn a_forced_role_keeps_the_stated_author_and_session() {
+    let env = [("BELAYTT_AUTHOR", "ada"), ("BELAYTT_SESSION", "s1")];
+    let caller = run(TOOL, &["caller-as-human"], &env).out_json();
+    assert_eq!(caller["role"], "human");
+    assert_eq!(caller["author"], "ada");
+    assert_eq!(caller["session"], "s1");
+}
+
+#[test]
 fn usage_lines_list_positionals_in_typed_order() {
     let typed = "note [OPTIONS] <ID> <BODY|--body-file <PATH>>";
     for args in [["note", "--help"], ["help", "note"]] {

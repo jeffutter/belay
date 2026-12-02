@@ -112,7 +112,7 @@ fn main() -> ExitCode {
 
 Set `human_role` to `None`, and leave `human = ...` out of `global_args!`, for a tool that does not tell its callers apart.
 
-`Cli` gives the command what the process knows: `cli.caller()`, `cli.globals()`, `cli.env()`, `cli.format()`, `cli.style()` and `cli.cwd()`. Pass these facts into the logic. `cli.emit` writes a result before the command ends, as a server does when it is ready, and `cli.warn` writes a warning before a failure.
+`Cli` gives the command what the process knows: `cli.caller()` (and `cli.caller_with_role(role)` for a command that always runs as one role), `cli.globals()`, `cli.env()`, `cli.format()`, `cli.style()` and `cli.cwd()`. Pass these facts into the logic. `cli.emit` writes a result before the command ends, as a server does when it is ready, and `cli.warn` writes a warning before a failure.
 
 A command that waits runs inside `run_async`, which ends the process on SIGINT. A server builds its own runtime and handles its own signals, as `serve` in the sample does.
 

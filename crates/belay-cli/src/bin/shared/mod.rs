@@ -36,6 +36,8 @@ pub enum Command {
     },
     /// Shows who is calling
     Caller,
+    /// Shows who is calling, with the role forced to human
+    CallerAsHuman,
     /// Shows the current directory
     Cwd,
     /// Writes the database variable as bytes
@@ -252,6 +254,10 @@ fn dispatch(cli: Cli, command: Command) -> ExitCode {
         Command::Fail { category } => cli.finish(Err::<Raw, _>(Failed(category))),
         Command::Caller => {
             let caller = cli.caller().cloned();
+            done(cli, Json(caller))
+        }
+        Command::CallerAsHuman => {
+            let caller = cli.caller_with_role(belay_core::Role::Human);
             done(cli, Json(caller))
         }
         Command::Cwd => {

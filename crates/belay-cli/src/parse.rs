@@ -8,8 +8,8 @@ use std::path::PathBuf;
 use std::process::ExitCode;
 
 use belay_core::{
-    Caller, Category, Env, ErrorBody, Format, FormatReason, ResolveError, Style, ToolInfo, decide,
-    resolve,
+    Caller, Category, Env, ErrorBody, Format, FormatReason, IdentityFlags, ResolveError, Role,
+    Style, ToolInfo, decide, resolve,
 };
 use clap::error::ErrorKind;
 
@@ -128,6 +128,22 @@ impl Cli {
     /// Who is calling. `None` for a tool without a human role.
     pub fn caller(&self) -> Option<&Caller> {
         self.caller.as_ref()
+    }
+
+    /// Who is calling, with the role forced to `role` whatever the flag, the
+    /// variable, a marker or the terminals said. The author is the flag or the
+    /// variable if one was stated, else the label of `role`; the session is
+    /// as in [`Cli::caller`]. `None` for a tool without a human role.
+    ///
+    /// For a command that always runs as one role, such as a server that only
+    /// humans use.
+    pub fn caller_with_role(&self, role: Role) -> Option<Caller> {
+        let flags = IdentityFlags {
+            role: Some(role),
+            ..self.globals.identity.clone().unwrap_or_default()
+        };
+        // Cannot fail: a flag role skips the variable that can be invalid.
+        resolve(self.tool, &flags, &self.env, true).ok().flatten()
     }
 
     /// The directory the process runs in.
