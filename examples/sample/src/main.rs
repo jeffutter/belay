@@ -135,10 +135,6 @@ impl Render for Address {
     fn text(&self, _: &Style) -> String {
         self.address.clone()
     }
-
-    fn raw(&self) -> Option<&[u8]> {
-        None
-    }
 }
 
 /// What `serve` prints once it is ready.
@@ -156,10 +152,6 @@ impl Render for Served {
 
     fn text(&self, _: &Style) -> String {
         format!("serving {} for {}", self.address, self.database)
-    }
-
-    fn raw(&self) -> Option<&[u8]> {
-        None
     }
 }
 

@@ -140,10 +140,6 @@ impl Render for SkillCheck {
         };
         format!("{state}: {}", self.path)
     }
-
-    fn raw(&self) -> Option<&[u8]> {
-        None
-    }
 }
 
 /// Why a skill could not be generated or checked.

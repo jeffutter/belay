@@ -121,10 +121,6 @@ impl Render for Outcomes {
         let name = value.as_ref().map_or("", |value| value.get_name());
         format!("outcome: {name}")
     }
-
-    fn raw(&self) -> Option<&[u8]> {
-        None
-    }
 }
 
 /// Bytes written as they are.
@@ -160,10 +156,6 @@ impl Render for Big {
     fn text(&self, _: &Style) -> String {
         self.text.clone()
     }
-
-    fn raw(&self) -> Option<&[u8]> {
-        None
-    }
 }
 
 /// A value whose text form is its JSON.
@@ -178,10 +170,6 @@ impl<T: Serialize> Render for Json<T> {
 
     fn text(&self, _: &Style) -> String {
         serde_json::to_string(&self.0).expect("the test values serialize")
-    }
-
-    fn raw(&self) -> Option<&[u8]> {
-        None
     }
 }
 

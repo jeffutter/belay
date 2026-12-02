@@ -86,10 +86,6 @@ impl Render for Greeting {
     fn text(&self, _: &Style) -> String {
         self.0.clone()
     }
-
-    fn raw(&self) -> Option<&[u8]> {
-        None
-    }
 }
 
 fn main() -> ExitCode {
@@ -177,7 +173,7 @@ struct Saved {
 }
 ```
 
-`Render` gives the JSON form, the text form and, optionally, raw bytes that replace both. `Diagnostics` in `belay-core` is a ready result for a `doctor` command. A long-running command can report to a `Progress`.
+`Render` gives the JSON form and the text form. It also has `raw`, which defaults to `None`; override it to return bytes that replace both formats. `Diagnostics` in `belay-core` is a ready result for a `doctor` command. A long-running command can report to a `Progress`.
 
 A command with several result types returns a `Reply`, which holds any `Render` value (`Reply::new(result)`) and delegates to it, so the tool needs no wrapper of its own (Rust does not let a tool implement `Render` for `Box<dyn Render>`). `RawText` is a result of plain text written unchanged in both formats, with the status the command ends with: `RawText::line(text)`, `RawText::line_findings(text)` (exit 1), `RawText::done(bytes)`, `RawText::findings(bytes)`, and `RawText::empty()` for a command that prints nothing.
 

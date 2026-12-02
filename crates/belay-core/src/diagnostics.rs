@@ -118,10 +118,6 @@ impl Render for Diagnostics {
             .collect::<Vec<_>>()
             .join("\n")
     }
-
-    fn raw(&self) -> Option<&[u8]> {
-        None
-    }
 }
 
 fn role_reason_name(reason: RoleReason) -> String {

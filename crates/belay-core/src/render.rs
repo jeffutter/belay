@@ -14,8 +14,11 @@ pub trait Render: Report {
     /// The result in the text format.
     fn text(&self, style: &Style) -> String;
 
-    /// Bytes that, when present, are written unchanged in both formats.
-    fn raw(&self) -> Option<&[u8]>;
+    /// Bytes that, when present, are written unchanged in both formats. Most
+    /// results have none, which is the default.
+    fn raw(&self) -> Option<&[u8]> {
+        None
+    }
 }
 
 /// A result of any type that can be written out, so a command with several

@@ -20,10 +20,6 @@ impl Render for Saved {
     fn text(&self, _: &Style) -> String {
         format!("saved {}", self.id)
     }
-
-    fn raw(&self) -> Option<&[u8]> {
-        None
-    }
 }
 
 /// A result with a warning and a status that is not done.
@@ -47,10 +43,6 @@ impl Render for Late {
 
     fn text(&self, _: &Style) -> String {
         "late".into()
-    }
-
-    fn raw(&self) -> Option<&[u8]> {
-        None
     }
 }
 
@@ -107,4 +99,11 @@ fn empty_raw_text_writes_nothing_and_is_done() {
     let raw = RawText::empty();
     assert_eq!(raw.raw(), Some(&b""[..]));
     assert_eq!(raw.status(), Status::Done);
+}
+
+#[test]
+fn raw_defaults_to_none() {
+    assert_eq!(Saved { id: 1 }.raw(), None);
+    assert_eq!(Late.raw(), None);
+    assert_eq!(Reply::new(Late).raw(), None);
 }

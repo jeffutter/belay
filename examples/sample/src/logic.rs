@@ -76,10 +76,6 @@ impl Render for Note {
             self.name, self.revision, self.body
         )
     }
-
-    fn raw(&self) -> Option<&[u8]> {
-        None
-    }
 }
 
 #[derive(Debug, Serialize, belay_core::Report)]
@@ -102,10 +98,6 @@ impl Render for Notes {
             format!("{} {}{sealed}", note.name, note.revision)
         };
         self.notes.iter().map(line).collect::<Vec<_>>().join("\n")
-    }
-
-    fn raw(&self) -> Option<&[u8]> {
-        None
     }
 }
 
@@ -146,10 +138,6 @@ impl Render for Waited {
         } else {
             note
         }
-    }
-
-    fn raw(&self) -> Option<&[u8]> {
-        None
     }
 }
 
