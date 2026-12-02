@@ -1,4 +1,4 @@
-use crate::Report;
+use crate::{Report, Status, Warning};
 
 /// How text output may be decorated.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -16,4 +16,104 @@ pub trait Render: Report {
 
     /// Bytes that, when present, are written unchanged in both formats.
     fn raw(&self) -> Option<&[u8]>;
+}
+
+/// A result of any type that can be written out, so a command with several
+/// result types returns one type and needs no wrapper of its own.
+pub struct Reply(Box<dyn Render>);
+
+impl Reply {
+    pub fn new<T: Render + 'static>(result: T) -> Self {
+        Self(Box::new(result))
+    }
+}
+
+impl Report for Reply {
+    fn status(&self) -> Status {
+        self.0.status()
+    }
+
+    fn warnings(&self) -> &[Warning] {
+        self.0.warnings()
+    }
+}
+
+impl Render for Reply {
+    fn json(&self) -> serde_json::Result<String> {
+        self.0.json()
+    }
+
+    fn text(&self, style: &Style) -> String {
+        self.0.text(style)
+    }
+
+    fn raw(&self) -> Option<&[u8]> {
+        self.0.raw()
+    }
+}
+
+/// Bytes written unchanged in both formats, with the status the command ends
+/// with. [`RawText::empty`] is for a command that prints nothing.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct RawText {
+    bytes: Vec<u8>,
+    status: Status,
+}
+
+impl RawText {
+    /// `bytes`, and the command is [`Status::Done`].
+    pub fn done(bytes: impl Into<Vec<u8>>) -> Self {
+        Self::with_status(bytes, Status::Done)
+    }
+
+    /// `bytes`, and the command is [`Status::Findings`]: it exits with 1.
+    pub fn findings(bytes: impl Into<Vec<u8>>) -> Self {
+        Self::with_status(bytes, Status::Findings)
+    }
+
+    pub fn with_status(bytes: impl Into<Vec<u8>>, status: Status) -> Self {
+        Self {
+            bytes: bytes.into(),
+            status,
+        }
+    }
+
+    /// Nothing is written and the command is done.
+    pub fn empty() -> Self {
+        Self::done(Vec::new())
+    }
+
+    /// `text` and a newline, as [`Status::Done`].
+    pub fn line(text: &str) -> Self {
+        Self::done(format!("{text}\n"))
+    }
+
+    /// `text` and a newline, as [`Status::Findings`].
+    pub fn line_findings(text: &str) -> Self {
+        Self::findings(format!("{text}\n"))
+    }
+}
+
+impl Report for RawText {
+    fn status(&self) -> Status {
+        self.status
+    }
+
+    fn warnings(&self) -> &[Warning] {
+        &[]
+    }
+}
+
+impl Render for RawText {
+    fn json(&self) -> serde_json::Result<String> {
+        Ok(String::new())
+    }
+
+    fn text(&self, _: &Style) -> String {
+        String::new()
+    }
+
+    fn raw(&self) -> Option<&[u8]> {
+        Some(&self.bytes)
+    }
 }

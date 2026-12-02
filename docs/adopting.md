@@ -182,6 +182,8 @@ struct Saved {
 
 `Render` gives the JSON form, the text form and, optionally, raw bytes that replace both. `Diagnostics` in `belay-core` is a ready result for a `doctor` command. A long-running command can report to a `Progress`.
 
+A command with several result types returns a `Reply`, which holds any `Render` value (`Reply::new(result)`) and delegates to it, so the tool needs no wrapper of its own (Rust does not let a tool implement `Render` for `Box<dyn Render>`). `RawText` is a result of plain text written unchanged in both formats, with the status the command ends with: `RawText::line(text)`, `RawText::line_findings(text)` (exit 1), `RawText::done(bytes)`, `RawText::findings(bytes)`, and `RawText::empty()` for a command that prints nothing.
+
 ## 6. Add a server, database and skill as needed
 
 * **Database:** describe the schema as a `belay_sqlite::Database`, resolve the path with `resolve_path`, and run every write through `belay_sqlite::write`.

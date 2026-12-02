@@ -21,7 +21,7 @@ pub use identity::{
     AGENT_MARKERS, Caller, Env, IdentityFlags, Role, RoleReason, ToolInfo, resolve,
 };
 pub use progress::{NoProgress, Progress};
-pub use render::{Render, Style};
+pub use render::{RawText, Render, Reply, Style};
 pub use report::{Report, Status, Warning};
 pub use spec::{CommandSpec, RolesAllowed, Specs};
 
