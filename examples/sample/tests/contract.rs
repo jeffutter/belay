@@ -81,6 +81,17 @@ impl Notes {
         self.start(args).finish()
     }
 
+    /// The tool with `variables` added on top of the isolated environment.
+    fn command_with(&self, args: &[&str], variables: &[(&str, &str)]) -> Command {
+        let mut command = self.command(args);
+        command.envs(variables.iter().copied());
+        command
+    }
+
+    fn run_with(&self, args: &[&str], variables: &[(&str, &str)]) -> Output {
+        Running(self.command_with(args, variables).spawn().unwrap()).finish()
+    }
+
     /// Runs a command that must succeed, and returns its result.
     fn ok(&self, args: &[&str]) -> Value {
         let output = self.run(args);
@@ -271,24 +282,7 @@ fn an_interrupt_ends_a_wait() {
 fn a_server_is_discovered_until_it_stops() {
     let notes = Notes::new();
     let mut server = notes.start(&["serve", "--port", "0"]);
-    let stdout = server.0.stdout.take().unwrap();
-    // Read on a thread, so that a server that prints nothing fails the test.
-    let (sender, receiver) = mpsc::channel();
-    thread::spawn(move || {
-        let mut line = String::new();
-        BufReader::new(stdout).read_line(&mut line).unwrap();
-        // The test has failed already if nothing receives.
-        let _ = sender.send(line);
-    });
-    let line = receiver.recv_timeout(LIMIT).unwrap();
-    let served: Value = serde_json::from_str(&line).unwrap_or_else(|error| {
-        // A server that failed has said why on standard error.
-        let _ = server.0.kill();
-        let mut stderr = String::new();
-        let mut pipe = server.0.stderr.take().unwrap();
-        pipe.read_to_string(&mut stderr).unwrap();
-        panic!("{error}: {line:?}\n{stderr}")
-    });
+    let served = served(&mut server);
     let address = served["address"].as_str().unwrap();
     assert_eq!(served["database"], json!(notes.database()));
 
@@ -308,6 +302,87 @@ fn a_server_is_discovered_until_it_stops() {
     assert_eq!(stopped.code(), Some(0), "{stopped:?}");
     assert!(!notes.directory.path().join("sample.db.sock").exists());
     assert_error(&notes.run(&["status"]), Category::NotFound);
+}
+
+/// The result a started server prints when it is ready. Reading it on a thread
+/// fails the test when a server prints nothing, rather than hanging.
+fn served(server: &mut Running) -> Value {
+    let stdout = server.0.stdout.take().unwrap();
+    let (sender, receiver) = mpsc::channel();
+    thread::spawn(move || {
+        let mut line = String::new();
+        BufReader::new(stdout).read_line(&mut line).unwrap();
+        // The test has failed already if nothing receives.
+        let _ = sender.send(line);
+    });
+    let line = receiver.recv_timeout(LIMIT).unwrap();
+    serde_json::from_str(&line).unwrap_or_else(|error| {
+        // A server that failed has said why on standard error.
+        let _ = server.0.kill();
+        let mut stderr = String::new();
+        let mut pipe = server.0.stderr.take().unwrap();
+        pipe.read_to_string(&mut stderr).unwrap();
+        panic!("{error}: {line:?}\n{stderr}")
+    })
+}
+
+/// A port that was free when this returned.
+fn free_port() -> u16 {
+    std::net::TcpListener::bind("127.0.0.1:0")
+        .unwrap()
+        .local_addr()
+        .unwrap()
+        .port()
+}
+
+#[test]
+fn the_server_port_comes_from_the_variable_when_the_flag_is_silent() {
+    let notes = Notes::new();
+    let port = free_port();
+    let mut server = Running(
+        notes
+            .command_with(&["serve"], &[("SAMPLE_PORT", &port.to_string())])
+            .spawn()
+            .unwrap(),
+    );
+
+    let address = served(&mut server)["address"].as_str().unwrap().to_owned();
+    server.signal("TERM");
+
+    assert!(address.ends_with(&format!(":{port}")), "{address}");
+    assert!(server.wait().success());
+}
+
+#[test]
+fn the_server_port_flag_outranks_the_variable() {
+    let notes = Notes::new();
+    let (given, named) = (free_port(), free_port());
+    let mut server = Running(
+        notes
+            .command_with(
+                &["serve", "--port", &given.to_string()],
+                &[("SAMPLE_PORT", &named.to_string())],
+            )
+            .spawn()
+            .unwrap(),
+    );
+
+    let address = served(&mut server)["address"].as_str().unwrap().to_owned();
+    server.signal("TERM");
+
+    assert!(address.ends_with(&format!(":{given}")), "{address}");
+    assert_ne!(given, named, "the test needs two ports");
+}
+
+#[test]
+fn an_unusable_server_port_variable_is_a_usage_error() {
+    let notes = Notes::new();
+
+    let output = notes.run_with(&["serve"], &[("SAMPLE_PORT", "not-a-port")]);
+
+    assert_error(&output, Category::Usage);
+    let text = String::from_utf8_lossy(&output.stderr);
+    assert!(text.contains("SAMPLE_PORT"), "{text}");
 }
 
 #[test]

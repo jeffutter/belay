@@ -110,6 +110,8 @@ The role plays no part. The stream in step 4 is standard output for results and 
 
 `--db <DB>`, `--json` and `--text`, and in a tool with identity `--role`, `--author` and `--session`, are accepted at every command level. A value typed on the command line is used instead of the environment variable. belay reads the `<PREFIX>_` variables itself, not `clap`, and an empty one counts as unset.
 
+The same rule covers a variable a tool gives to one of its own flags. The command line is checked first, and the variable is read only when no flag was given. An empty value counts as unset. A value that cannot be used is a `usage` error whose message carries the variable.
+
 ## Text input
 
 A long text argument takes its value from the command line, from a file or from standard input. Which of these a command offers depends on the argument:

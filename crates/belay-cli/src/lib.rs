@@ -10,6 +10,7 @@
 //! A server uses [`shutdown_signal`] instead of `run_async`. A command that
 //! writes files for the caller, as `get --out` does, uses [`write_tree`].
 
+mod flag;
 mod global;
 mod logging;
 mod output;
@@ -20,6 +21,7 @@ mod text;
 mod tree;
 mod usage;
 
+pub use flag::{EnvFlag, FlagCause, FlagError, stated, variable};
 pub use global::{GlobalFlags, Globals, SharedArgs};
 pub use parse::{Cli, Parsed, args_from_process, env_from_process};
 pub use run_async::{CliError, run_async};

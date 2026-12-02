@@ -191,9 +191,27 @@ struct Saved {
 
 A command with several result types returns a `Reply`. It holds any `Render` value (`Reply::new(result)`) and delegates to it. That saves the tool a wrapper of its own, since Rust doesn't let a tool write `Render` for `Box<dyn Render>`. `RawText` is a result of plain text written unchanged in both formats, with the status the command ends with: `RawText::line(text)`, `RawText::line_findings(text)` (exit 1), `RawText::done(bytes)`, `RawText::findings(bytes)`, and `RawText::empty()` for a command that doesn't print anything.
 
-## 6. Add a server, database and skill as needed
+## 6. Add a server, database, variable and skill as needed
 
 * **Database:** describe the schema as a `belay_sqlite::Database` and resolve the path with `resolve_path`. Every write goes through `belay_sqlite::write`.
+* **A variable for one of your own flags:** `env_flag!` gives a flag of your own the same treatment the shared flags get. Declare the flag as an `Option`, with no `env` on it. In the adapter, `stated` answers with the command line when the flag was given, and reads `<PREFIX>_<NAME>` through `Env` when it was not. An empty variable counts as unset, and one the type refuses is a `usage` error that reports the variable. Keep the default on the code side of the call, where it stays next to the lookup.
+
+  ```rust
+  belay_cli::env_flag!(Port, "port", "PORT");
+
+  #[derive(clap::Args)]
+  struct Serve {
+      /// The port to listen on (`SAMPLE_PORT`). The default is 7979.
+      #[arg(long, value_name = "PORT")]
+      port: Option<u16>,
+  }
+
+  fn port(cli: &belay_cli::Cli, flag: Option<u16>) -> Result<u16, belay_cli::FlagError> {
+      Ok(belay_cli::stated::<Port, u16>(flag, cli.tool(), cli.env())?.unwrap_or(7979))
+  }
+  ```
+
+  Show the variable in the flag's help with `variable::<Port>(&TOOL)`, so the text cannot drift from the lookup. Do not use `clap`'s `env`. It reads the process environment rather than the `Env` belay was given. It also refuses a variable that is set but empty, where belay counts it as unset. A `ValueEnum` type has no `FromStr`, so `stated` cannot parse one. Read such a variable with `Env::get` and refuse a value outside the enum.
 * **Git:** each function below gives `None`, `Scope::None` or an empty list for a missing directory or one outside a repository. It fails only when git cannot be started or reports a path it cannot use.
   * `belay_git::detect` gives a `Scope`. `Scope::root()` gives its root checkout, or `None` for `Scope::None`.
   * `head` gives the commit hash and branch of a checkout.

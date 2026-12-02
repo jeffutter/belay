@@ -38,6 +38,12 @@ const ACCEPT_RETRY: Duration = Duration::from_millis(100);
 
 belay_cli::global_args!("SAMPLE", human = "human");
 
+// The port `serve` listens on also comes from `SAMPLE_PORT`.
+belay_cli::env_flag!(Port, "port", "PORT");
+
+/// The port when neither the flag nor the variable names one.
+const DEFAULT_PORT: u16 = 7979;
+
 text_name!(
     Body,
     "body",
@@ -100,8 +106,9 @@ pub(crate) enum Command {
     #[belay(local, hidden_from_skill)]
     Serve {
         /// The port to listen on, on the loopback address; 0 picks a free one.
-        #[arg(long, default_value_t = 7979)]
-        port: u16,
+        /// The default is 7979 (`SAMPLE_PORT`).
+        #[arg(long, value_name = "PORT")]
+        port: Option<u16>,
     },
     /// Show the address of the running server.
     #[belay(reads)]
@@ -175,6 +182,9 @@ enum MainError {
     /// The runtime, listener or signal setup of `serve`.
     #[error("cannot run the server")]
     Server(#[source] io::Error),
+    /// A flag's environment variable holds a value that cannot be used.
+    #[error(transparent)]
+    Flag(#[from] belay_cli::FlagError),
 }
 
 impl Categorize for MainError {
@@ -189,6 +199,7 @@ impl Categorize for MainError {
             Self::Skill(error) => error.category(),
             Self::NoServer { .. } => Category::NotFound,
             Self::Server(_) => Category::Storage,
+            Self::Flag(error) => error.category(),
         }
     }
 }
@@ -233,10 +244,12 @@ fn main() -> ExitCode {
                 .and_then(|ctx| Ok(run_async(logic::wait(&ctx, input, &NoProgress))??));
             cli.finish(result)
         }
-        Command::Serve { port } => match serve(&cli, port) {
-            Ok(()) => ExitCode::SUCCESS,
-            Err(error) => cli.finish(Err::<Served, _>(error)),
-        },
+        Command::Serve { port } => {
+            match serve_port(&cli, port).and_then(|port| serve(&cli, port)) {
+                Ok(()) => ExitCode::SUCCESS,
+                Err(error) => cli.finish(Err::<Served, _>(error)),
+            }
+        }
         Command::Status => {
             let result = status(&cli);
             cli.finish(result)
@@ -280,6 +293,12 @@ fn put(
     let body = body.resolve(&mut Input::stdin())?;
     let ctx = context(cli, cli.cwd()?)?;
     Ok(logic::put(&ctx, PutInput { name, body, base })?)
+}
+
+/// The port `serve` listens on: the flag, else SAMPLE_PORT, else the default
+/// that help states.
+fn serve_port(cli: &Cli, flag: Option<u16>) -> Result<u16, MainError> {
+    Ok(belay_cli::stated::<Port, u16>(flag, &TOOL, cli.env())?.unwrap_or(DEFAULT_PORT))
 }
 
 /// Serves until SIGINT or SIGTERM. The server accepts connections and closes
