@@ -37,7 +37,7 @@ Comment on a ticket
 - `<BODY>`: Comment text
 - `--body-file <PATH>`: Read the body from a file, or `-` for stdin
 
-### `demo close [OPTIONS]`
+### `demo close <--every|--tag <TAG>>`
 
 - `--every`: Close every ticket
 - `--tag <TAG>`: Close the tickets with this tag

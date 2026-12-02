@@ -196,6 +196,30 @@ fn usage(tool: &str, path: &[&str], command: &Command) -> String {
         written.extend(members);
     }
 
+    // A required group of flags alone (`reorder <ID> <--before|--after>`): one
+    // of them must be given, so say so instead of hiding them in `[OPTIONS]`.
+    for group in command.get_groups() {
+        // `is_multiple` borrows mutably.
+        if group.clone().is_multiple() || !group.is_required_set() {
+            continue;
+        }
+        let members: Vec<&Arg> = group
+            .get_args()
+            .filter_map(|id| own.iter().copied().find(|arg| arg.get_id() == id))
+            .collect();
+        if members.len() < 2
+            || members.iter().any(|arg| arg.is_positional())
+            || members
+                .iter()
+                .any(|m| written.iter().any(|a| a.get_id() == m.get_id()))
+        {
+            continue;
+        }
+        let spelled: Vec<String> = members.iter().map(|&arg| flag(arg)).collect();
+        words.push(bracketed(&spelled.join("|"), true));
+        written.extend(members);
+    }
+
     let has_options = own
         .iter()
         .any(|arg| !arg.is_positional() && !written.iter().any(|a| a.get_id() == arg.get_id()));
