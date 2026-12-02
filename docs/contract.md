@@ -143,7 +143,7 @@ This applies to a command that waits and runs through belay's runner.
 * Once the command's work has finished without an interrupt, SIGINT ends the process by that signal at once. This includes the time the runner waits for remaining blocking work and the time the result is written.
 * SIGTERM keeps its default action.
 
-A server does not use the runner. It builds its own runtime and decides what its signals do. The sample's `serve` stops on SIGINT or SIGTERM and exits 0.
+A server does not use the runner. It builds its own runtime and decides what its signals do. `belay_cli::shutdown_signal()` is the usual choice: it completes on SIGINT or SIGTERM, and a server that ends then removes its discovery socket and exits 0. The sample's `serve` does this.
 
 ## Database
 

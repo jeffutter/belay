@@ -23,7 +23,6 @@ use clap::{CommandFactory, Parser, Subcommand};
 use serde::{Deserialize, Serialize};
 use thiserror::Error;
 use tokio::net::TcpListener;
-use tokio::signal::unix::{SignalKind, signal};
 
 use logic::{Ctx, PutInput, WaitInput};
 
@@ -322,17 +321,13 @@ fn serve(cli: &Cli, port: u16) -> Result<(), MainError> {
         );
         let answerer = bound.insert(claim.bind()?).answerer(&status)?;
         // Registered before the result tells a caller that it may send one.
-        let mut interrupt = signal(SignalKind::interrupt()).map_err(MainError::Server)?;
-        let mut terminate = signal(SignalKind::terminate()).map_err(MainError::Server)?;
+        let stop = belay_cli::shutdown_signal()?;
         tokio::spawn(answerer.run());
         cli.emit(&Served {
             address,
             database: db.to_string_lossy().into_owned(),
         })?;
-        tokio::select! {
-            _ = interrupt.recv() => {}
-            _ = terminate.recv() => {}
-        }
+        stop.await;
         Ok(())
     })
 }

@@ -107,7 +107,9 @@ Set `human_role` to `None`, and leave `human = ...` out of `global_args!`, for a
 
 `Cli` gives the command what the process knows: `cli.caller()` (and `cli.caller_with_role(role)` for a command that always runs as one role), `cli.globals()`, `cli.env()`, `cli.format()`, `cli.style()` and `cli.cwd()`. Pass these facts into the logic. `cli.init_logging()` sends `tracing` events to standard error, at the level of `<PREFIX>_LOG` (default `info`); log with `tracing::info!` and the like, for a server's per-request or start-up lines, which are not a result or a warning. `cli.emit` writes a result before the command ends, as a server does when it is ready, and `cli.warn` writes a warning before a failure.
 
-A command that waits runs inside `run_async`, which ends the process on SIGINT. A server builds its own runtime and handles its own signals, as `serve` in the sample does.
+A command that waits runs inside `run_async`, which ends the process on SIGINT. A server builds its own runtime and stops on `belay_cli::shutdown_signal()`, which completes on SIGINT or SIGTERM; call it before the result that says the server is ready, as `serve` in the sample does.
+
+A command that writes files for the caller, such as `get --out`, uses `belay_cli::write_tree(dir, files)`. It checks every path and everything already on disk before it writes anything, never follows a symlink below `dir`, and replaces each file atomically. A refusal is `Category::Refused` and a failed write is `Category::Storage`; `TreeError` implements `Categorize`, so wrap it in the tool's error type.
 
 ## 3. Keep the logic separate and record each command
 

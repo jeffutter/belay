@@ -6,20 +6,27 @@
 //!    `Err`, return that status.
 //! 2. Run the command, inside [`run_async`] if it waits.
 //! 3. Return [`Cli::finish`] of its result.
+//!
+//! A server uses [`shutdown_signal`] instead of `run_async`. A command that
+//! writes files for the caller, as `get --out` does, uses [`write_tree`].
 
 mod global;
 mod logging;
 mod output;
 mod parse;
 mod run_async;
+mod shutdown;
 mod text;
+mod tree;
 mod usage;
 
 pub use global::{GlobalFlags, Globals, SharedArgs};
 pub use parse::{Cli, Parsed, args_from_process, env_from_process};
 pub use run_async::{CliError, run_async};
+pub use shutdown::shutdown_signal;
 pub use text::{
     ByteSource, Input, MIB, OptionalPositionalText, PositionalText, RepeatedText, Source, TextArg,
     TextCause, TextError, TextName, TitleFlag, TitlePositional,
 };
+pub use tree::{TreeError, TreeFile, write_tree};
 pub use usage::usage_in_typed_order;
