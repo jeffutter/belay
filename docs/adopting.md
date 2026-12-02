@@ -107,13 +107,13 @@ Set `human_role` to `None`, and leave `human = ...` out of `global_args!`, for a
 
 `Cli` gives the command what the process knows: `cli.caller()` (and `cli.caller_with_role(role)` for a command that always runs as one role), `cli.globals()`, `cli.env()`, `cli.format()`, `cli.style()` and `cli.cwd()`. Pass these facts into the logic. `cli.init_logging()` sends `tracing` events to standard error, at the level of `<PREFIX>_LOG` (default `info`); log with `tracing::info!` and the like, for a server's per-request or start-up lines, which are not a result or a warning. `cli.emit` writes a result before the command ends, as a server does when it is ready, and `cli.warn` writes a warning before a failure.
 
-A command that waits runs inside `run_async`, which ends the process on SIGINT. A server builds its own runtime and stops on `belay_cli::shutdown_signal()`, which completes on SIGINT or SIGTERM; call it before the result that says the server is ready, as `serve` in the sample does.
+Commands that wait run inside `run_async`, which ends the process on SIGINT. A server builds its own runtime and stops on `belay_cli::shutdown_signal()`, which completes on SIGINT or SIGTERM. Call it before the result that says the server is ready, as `serve` in the sample does.
 
-A command that writes files for the caller, such as `get --out`, uses `belay_cli::write_tree(dir, files)`. It checks every path and everything already on disk before it writes anything, never follows a symlink below `dir`, and replaces each file atomically. A refusal is `Category::Refused` and a failed write is `Category::Storage`; `TreeError` implements `Categorize`, so wrap it in the tool's error type.
+A command that writes files for the caller, such as `get --out`, uses `belay_cli::write_tree(dir, files)`. It checks every path and everything already on disk before it writes anything, never follows a symlink below `dir`, and replaces each file atomically. A refusal is `Category::Refused` and a failed write is `Category::Storage`. `TreeError` maps each to its `Category`, so wrap it in the tool's error type.
 
 ## 3. Keep the logic separate and record each command
 
-Put command logic in its own module. It takes typed input and returns typed output, and does not parse arguments, print, exit, or read standard input, the environment or the working directory. Its error type implements `Categorize`, which picks the error code and exit status. An error's own text should not repeat its source, because belay appends the causes. See [`logic.rs`](../examples/sample/src/logic.rs).
+Put command logic in its own module. It takes typed input and returns typed output, and does not parse arguments, print, exit, or read standard input, the environment or the working directory. Its error type has a `Categorize`, which picks the error code and exit status. An error's own text should not repeat its source, because belay appends the causes. See [`logic.rs`](../examples/sample/src/logic.rs).
 
 Derive `Specs` on the command enum. Each command gets a record:
 
@@ -161,11 +161,11 @@ fn body(put: Put) -> Result<String, belay_cli::TextError> {
 
 `ByteSource` takes no `text_name!`, and its `resolve` takes the limit as an argument. A text name must not be the name of a shared flag. When a command has several of these, create one `Input` and pass it to each `resolve`, so that a second read of standard input is refused.
 
-`resolve` fails with a `TextError`. Its `field` is the argument (`TextName::NAME`, or `path` for a `ByteSource`) and its `cause`, a `TextCause`, says what went wrong. The error's own text is the field, and belay appends the cause, so a caller needs no wrapper to name the argument: `description: the input is empty`.
+`resolve` fails with a `TextError`. Its `field` is the argument (`TextName::NAME`, or `path` for a `ByteSource`) and its `cause`, a `TextCause`, says what went wrong. The error's own text is the field, and belay appends the cause. A caller doesn't need a wrapper to name the argument: `description: the input is empty`.
 
 ## 5. Return results that report and render
 
-A result implements two traits. `Report` gives its status (`Done`, `Findings` or `TimedOut`) and its warnings. For a result that is always done and has no warnings, derive it:
+`Report` and `Render` cover a result. `Report` gives its status (`Done`, `Findings` or `TimedOut`) and its warnings. For a result that is always done and has no warnings, derive it:
 
 ```rust
 #[derive(belay_core::Report)]
@@ -175,15 +175,15 @@ struct Saved {
 }
 ```
 
-`Render` gives the JSON form and the text form. It also has `raw`, which defaults to `None`; override it to return bytes that replace both formats. `Diagnostics` in `belay-core` is a ready result for a `doctor` command. A long-running command can report to a `Progress`.
+`Render` gives the JSON form and the text form. It also has `raw`, which defaults to `None`. Override it to return bytes that replace both formats. `Diagnostics` in `belay-core` is a ready result for a `doctor` command. A long-running command can report to a `Progress`.
 
-A command with several result types returns a `Reply`, which holds any `Render` value (`Reply::new(result)`) and delegates to it, so the tool needs no wrapper of its own (Rust does not let a tool implement `Render` for `Box<dyn Render>`). `RawText` is a result of plain text written unchanged in both formats, with the status the command ends with: `RawText::line(text)`, `RawText::line_findings(text)` (exit 1), `RawText::done(bytes)`, `RawText::findings(bytes)`, and `RawText::empty()` for a command that prints nothing.
+A command with several result types returns a `Reply`. It holds any `Render` value (`Reply::new(result)`) and delegates to it. That saves the tool a wrapper of its own, since Rust doesn't let a tool write `Render` for `Box<dyn Render>`. `RawText` is a result of plain text written unchanged in both formats, with the status the command ends with: `RawText::line(text)`, `RawText::line_findings(text)` (exit 1), `RawText::done(bytes)`, `RawText::findings(bytes)`, and `RawText::empty()` for a command that doesn't print anything.
 
 ## 6. Add a server, database and skill as needed
 
-* **Database:** describe the schema as a `belay_sqlite::Database`, resolve the path with `resolve_path`, and run every write through `belay_sqlite::write`.
-* **Git scope:** `belay_git::detect` gives a `Scope`, and `Scope::root()` gives its root checkout (`None` for `Scope::None`); a directory that does not exist is `Scope::None`, so a caller can name a removed project root. `head` gives the sha and branch of a checkout, `resolve_commit` turns a revision into a full hash (a revision that starts with `-` is refused), and `worktrees` lists a repository's worktrees as canonical paths, leaving out prunable ones. Each gives `None` or an empty list for a missing directory or one outside a repository, and an error only when git cannot be started.
-* **Server:** follow the order in the `belay-discovery` crate documentation: claim, bind your listeners, bind the socket, run the answerer, and drop the socket last. Clients use `query`. A `ServerStatus<T>` is a result a command can return as it is: implement `belay_discovery::StatusText` for `T` (the text form, such as the URL) and `Reply::new(status)` prints the status as JSON, or `T`'s text.
+* **Database:** describe the schema as a `belay_sqlite::Database` and resolve the path with `resolve_path`. Every write goes through `belay_sqlite::write`.
+* **Git scope:** `belay_git::detect` gives a `Scope`, and `Scope::root()` gives its root checkout (`None` for `Scope::None`); a directory that does not exist is `Scope::None`, which lets a caller reference a removed project root. `head` gives the sha and branch of a checkout, `resolve_commit` turns a revision into a full hash (a revision that starts with `-` is refused), and `worktrees` lists a repository's worktrees as canonical paths, leaving out prunable ones. Each gives `None` or an empty list for a missing directory or one outside a repository, and an error only when git cannot be started.
+* **Server:** the `belay-discovery` crate documentation gives the startup order: 1. claim, 2. bind your listeners, 3. bind the socket, 4. run the answerer, and 5. drop the socket last. Clients use `query`. A `ServerStatus<T>` is a result a command can return as it is. Give `T` a `belay_discovery::StatusText` (the text form, such as the URL) and `Reply::new(status)` prints the status as JSON, or `T`'s text.
 * **Skill:** build a `belay_skill::Skill` from a template and the command records, and give the tool the command `skill [--check <PATH>]`.
 
 ## 7. Copy the lint list
@@ -300,7 +300,7 @@ The release workflow runs `nix build` and `nix flake check`, then builds with `c
 
 ## 10. Test the binary
 
-`check_binary` runs the built tool and checks what every tool shares: how it reports a parse error, how it chooses between text and JSON, and how it prints and checks its skill.
+`check_binary` runs the built tool and checks what every tool shares. It covers the parse error message and the choice between text and JSON. It also prints the skill and checks it back.
 
 ```rust
 use std::path::Path;
@@ -332,9 +332,9 @@ It needs the tool to have `skill [--check <PATH>]`, and it needs pseudo-terminal
 
 It cannot set up your tool's data, so write these tests yourself, with `assert_error` and `assert_status`. [`contract.rs`](../examples/sample/tests/contract.rs) shows each:
 
-* **Conflict:** a write from an old revision fails with `conflict` and changes nothing.
-* **Refusal:** a forbidden action fails with `refused` and changes nothing.
+* **Conflict:** a write from an old revision fails with `conflict` and doesn't change anything.
+* **Refusal:** a forbidden action fails with `refused` and doesn't change anything.
 * **Timeout:** a wait that runs out prints its result and ends with status 7.
 * **Roles:** every command whose record limits it to one role refuses the other. Driving the test from `Command::specs()` makes a new limited command fail the test until it is covered.
 
-Also call `belay_skill::testing::assert_prose_parses` on the skill, so that the commands in its prose stay valid. Isolate the tests from the caller's environment: tests run inside an agent session see the agent markers.
+Also call `belay_skill::testing::assert_prose_parses` on the skill. It fails when a command in its prose no longer parses. Isolate the tests from the caller's environment: tests run inside an agent session see the agent markers.
