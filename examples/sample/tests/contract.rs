@@ -14,8 +14,8 @@ use std::sync::mpsc;
 use std::thread;
 use std::time::{Duration, Instant};
 
-use belay_core::{AGENT_MARKERS, Category, RolesAllowed, Specs, Status};
-use belay_test::{Binary, assert_error, assert_status, check_binary};
+use belay_core::{Category, RolesAllowed, Specs, Status};
+use belay_test::{Binary, assert_error, assert_status, check_binary, isolated_command};
 use serde_json::{Value, json};
 use tempfile::TempDir;
 
@@ -44,28 +44,13 @@ impl Notes {
     }
 
     /// The tool in this directory, seeing none of the caller's settings. Test
-    /// runs inside an agent session carry the markers that this removes.
+    /// runs inside an agent session carry the markers that isolation removes.
     fn command(&self, args: &[&str]) -> Command {
-        let mut command = Command::new(SAMPLE);
-        for name in belay_cli::env_from_process().vars.keys() {
-            if name.starts_with("SAMPLE_") {
-                command.env_remove(name);
-            }
-        }
-        for name in AGENT_MARKERS.into_iter().chain([
-            "CLAUDE_CODE_SESSION_ID",
-            "NO_COLOR",
-            "XDG_DATA_HOME",
-            "GIT_DIR",
-            "GIT_WORK_TREE",
-        ]) {
-            command.env_remove(name);
-        }
+        let mut command =
+            isolated_command(Path::new(SAMPLE), &sample::TOOL, self.directory.path(), &[]);
         command
             .args(args)
-            .current_dir(self.directory.path())
-            .env("HOME", self.directory.path())
-            .env("SAMPLE_DB", self.database())
+            // Git would otherwise read this machine's configuration.
             .env("GIT_CONFIG_GLOBAL", "/dev/null")
             .stdin(Stdio::null())
             .stdout(Stdio::piped())

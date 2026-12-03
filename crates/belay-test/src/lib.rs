@@ -1,10 +1,12 @@
 //! Test helpers for a tool built on belay: checks of its built binary, and
 //! assertions on the output of a command.
 //!
-//! [`check_binary`] covers what every tool shares. A tool adds its own checks,
-//! and [`run_in_terminals`] runs one command with a pseudo-terminal on the
-//! streams it names, which is how a tool tests what it does when standard input
-//! or an output stream is a terminal.
+//! [`check_binary`] covers what every tool shares, and runs each of its checks
+//! through [`isolated_command`], which builds a command that sees none of the
+//! caller's settings. A tool adds its own checks with the same helper, and
+//! [`run_in_terminals`] runs one command with a pseudo-terminal on the streams
+//! it names, which is how a tool tests what it does when standard input or an
+//! output stream is a terminal.
 
 mod assert;
 mod pty;
@@ -60,15 +62,29 @@ const TIMEOUT: Duration = Duration::from_secs(10);
 const HOME: &str = "home";
 const DATA_HOME: &str = "data";
 
+/// The variables of the caller that no run may see, beyond the tool's own,
+/// [`AGENT_MARKERS`], `CLAUDE_CODE_SESSION_ID` and `NO_COLOR`.
+///
+/// `TERM` and the locale decide which glyphs and escapes a program writes, so a
+/// run must not inherit them from the terminal that started the test. The git
+/// variables name a repository, which is what a tool with `belay-git` looks for.
+const SCRUBBED: [&str; 6] = [
+    "TERM",
+    "LANG",
+    "LC_ALL",
+    "LC_CTYPE",
+    "GIT_DIR",
+    "GIT_WORK_TREE",
+];
+
 /// Runs the built tool and checks the behavior that every tool shares: how it
 /// reports a parse error, how it chooses between text and JSON, and how it
 /// generates and checks its skill file.
 ///
 /// Every run starts in its own empty temporary directory, which also holds
-/// `HOME`, `XDG_DATA_HOME` and the database named by `<PREFIX>_DB`. The tool's
-/// other variables, the agent markers, `CLAUDE_CODE_SESSION_ID` and `NO_COLOR`
-/// are removed, so the environment of the test does not change the outcome. The
-/// tool must have the command `skill [--check <PATH>]`.
+/// `HOME`, `XDG_DATA_HOME` and the database named by `<PREFIX>_DB`, and sees
+/// none of the caller's settings, as [`isolated_command`] describes. The tool
+/// must have the command `skill [--check <PATH>]`.
 ///
 /// The format checks give the stream under test a pseudo-terminal: on a pipe
 /// the format is JSON whatever the tool looks at.
@@ -188,7 +204,7 @@ impl Checker<'_> {
             .canonicalize()
             .unwrap_or_else(|error| panic!("{check}: cannot resolve a directory: {error}"));
         let inherited = std::env::vars_os().map(|(name, _)| name);
-        let mut command = isolated_command(&self.path, self.tool, &root, inherited);
+        let mut command = isolated_from(&self.path, self.tool, &root, inherited, &[]);
         for name in [HOME, DATA_HOME] {
             fs::create_dir(root.join(name)).unwrap_or_else(|error| {
                 panic!("{check}: cannot create a directory for a run: {error}")
@@ -209,12 +225,33 @@ impl Checker<'_> {
 }
 
 /// A command for the tool at `path` that runs in `directory` and sees none of
-/// the caller's settings. `inherited` names the variables of this process.
-fn isolated_command(
+/// the caller's settings, so that the machine and the session that start a test
+/// cannot change what it checks. It removes the tool's own variables
+/// `<PREFIX>_*`, [`AGENT_MARKERS`], `CLAUDE_CODE_SESSION_ID`, `NO_COLOR`,
+/// `TERM`, `LANG`, `LC_ALL`, `LC_CTYPE`, `GIT_DIR` and `GIT_WORK_TREE`, sets `HOME`, `XDG_DATA_HOME` and `<PREFIX>_DB` inside
+/// `directory`, and starts there.
+///
+/// `scrub` names further variables to remove, such as one whose value the tool
+/// reads and that differs between machines. What they share with the list above
+/// belongs in belay, not in every tool's tests.
+///
+/// The command is not run or configured any further, so a caller adds its own
+/// arguments, streams and overrides afterwards. To set a variable rather than
+/// remove it, use [`Command::env`] on the result: an override needs no place in
+/// the list.
+pub fn isolated_command(path: &Path, tool: &ToolInfo, directory: &Path, scrub: &[&str]) -> Command {
+    let inherited = std::env::vars_os().map(|(name, _)| name);
+    isolated_from(path, tool, directory, inherited, scrub)
+}
+
+/// The same, with `inherited` naming the variables of this process instead of
+/// the ones read from it. A seam for the unit test.
+fn isolated_from(
     path: &Path,
     tool: &ToolInfo,
     directory: &Path,
     inherited: impl IntoIterator<Item = OsString>,
+    scrub: &[&str],
 ) -> Command {
     let prefix = format!("{}_", tool.env_prefix);
     let mut command = Command::new(path);
@@ -226,6 +263,8 @@ fn isolated_command(
     for name in AGENT_MARKERS
         .into_iter()
         .chain(["CLAUDE_CODE_SESSION_ID", "NO_COLOR"])
+        .chain(SCRUBBED)
+        .chain(scrub.iter().copied())
     {
         command.env_remove(name);
     }
@@ -341,11 +380,22 @@ mod tests {
         };
         let inherited = ["DEMO_FORMAT", "DEMO_DB", "DEMONSTRATION", "PATH"].map(OsString::from);
         let directory = Path::new("/work");
-        let command = isolated_command(Path::new("/bin/demo"), &tool, directory, inherited);
+        let command = isolated_from(
+            Path::new("/bin/demo"),
+            &tool,
+            directory,
+            inherited,
+            &["SOMETHING_LOCAL"],
+        );
         let changes: HashMap<_, _> = command.get_envs().collect();
 
-        let removed = ["DEMO_FORMAT", "CLAUDE_CODE_SESSION_ID", "NO_COLOR"];
-        for name in removed.into_iter().chain(AGENT_MARKERS) {
+        let removed = [
+            "DEMO_FORMAT",
+            "CLAUDE_CODE_SESSION_ID",
+            "NO_COLOR",
+            "SOMETHING_LOCAL",
+        ];
+        for name in removed.into_iter().chain(AGENT_MARKERS).chain(SCRUBBED) {
             assert_eq!(changes.get(OsStr::new(name)), Some(&None), "{name}");
         }
         let set = [
@@ -359,7 +409,7 @@ mod tests {
         }
         assert_eq!(
             changes.len(),
-            removed.len() + AGENT_MARKERS.len() + set.len()
+            removed.len() + AGENT_MARKERS.len() + SCRUBBED.len() + set.len()
         );
         assert_eq!(command.get_current_dir(), Some(directory));
     }

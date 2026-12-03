@@ -394,4 +394,21 @@ It cannot set up your tool's data, so write these tests yourself, with `assert_e
 * **Timeout:** a wait that runs out prints its result and ends with status 7.
 * **Roles:** every command whose record limits it to one role refuses the other. Driving the test from `Command::specs()` makes a new limited command fail the test until it is covered.
 
-Also call `belay_skill::testing::assert_prose_parses` on the skill. It fails when a command in its prose no longer parses. Isolate the tests from the caller's environment: tests run inside an agent session see the agent markers.
+Also call `belay_skill::testing::assert_prose_parses` on the skill. It fails when a command in its prose no longer parses.
+
+Isolate every run from the caller's environment: tests run inside an agent session see the agent markers, and a machine's locale or git variables change what a tool writes or discovers. `isolated_command` builds a `Command` that removes them, so `check_binary` and your own checks start from the same place. It takes the binary, the `ToolInfo`, the directory to run in, and any further variables to remove. Pass `&[]` unless you know of one:
+
+```rust
+use std::{path::Path, process::Stdio};
+
+use belay_test::isolated_command;
+
+let mut command = isolated_command(Path::new(env!("CARGO_BIN_EXE_mytool")), &TOOL, dir, &["MYTOOL_LOCAL"]);
+command
+    .args(["list"])
+    .stdin(Stdio::null())
+    .stdout(Stdio::piped())
+    .stderr(Stdio::piped());
+```
+
+The result is an ordinary `Command`: it has the arguments, streams and other variables you add yourself. To set a variable rather than remove it, use `Command::env` on it.
