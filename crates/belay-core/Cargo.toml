@@ -10,3 +10,13 @@ belay-macros.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 thiserror.workspace = true
+
+# The release settings live in the root `release.toml`, one for every crate.
+# This one is here instead of there because `cargo-release` runs a hook once per
+# package with the package directory as its working directory: on the workspace it
+# would run eight times per release. A release always bumps all eight crates
+# together, so belay-core carries it and it runs once.
+#
+# The script refreshes the sample's lock file, which a version bump leaves behind.
+[package.metadata.release]
+pre-release-hook = ["sh", "-c", "\"$WORKSPACE_ROOT/scripts/release-sample-lock.sh\""]
