@@ -27,8 +27,8 @@ pub use parse::{Cli, Parsed, args_from_process, env_from_process};
 pub use run_async::{CliError, run_async};
 pub use shutdown::shutdown_signal;
 pub use text::{
-    ByteSource, Input, MIB, OptionalPositionalText, PositionalText, RepeatedText, Source, TextArg,
-    TextCause, TextError, TextName, TitleFlag, TitlePositional,
+    ByteSource, Input, MIB, OptionalPositionalText, PositionalText, RepeatedText, Source,
+    SourceHelp, TextArg, TextCause, TextError, TextName, TitleFlag, TitlePositional,
 };
 pub use tree::{TreeError, TreeFile, write_tree};
 pub use usage::usage_in_typed_order;

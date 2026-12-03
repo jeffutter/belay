@@ -4,7 +4,8 @@ use std::path::{Path, PathBuf};
 
 use belay_cli::{
     ByteSource, Input, MIB, OptionalPositionalText, PositionalText, RepeatedText, Source, TextArg,
-    TextCause, TextError, TextName, TitleFlag, TitlePositional, text_name, usage_in_typed_order,
+    TextCause, TextError, TextName, TitleFlag, TitlePositional, source_help, text_name,
+    usage_in_typed_order,
 };
 use belay_core::{Categorize, Category, ErrorBody};
 use clap::{Args, Command, CommandFactory, Parser, error::ErrorKind};
@@ -20,6 +21,9 @@ text_name!(Body, "body", "BODY", "Body text", MIB);
 text_name!(Answer, "answer", "TEXT", "Answer text", MIB);
 text_name!(Criterion, "criterion", "CRITERION", "Criterion text", MIB);
 text_name!(Title, "title", "TITLE", "Title text", MIB);
+
+// A `ByteSource` whose argument names something the default sentence does not.
+source_help!(ImportPath, "JSON file to import, or `-` for stdin");
 /// A tiny limit, to test the boundary.
 const LIMIT: u64 = 4;
 text_name!(Short, "short", "SHORT", "Short text", LIMIT);
@@ -814,7 +818,7 @@ fn each_type_reports_its_group_id() {
     assert_eq!(RepeatedText::<Body>::group_id().unwrap(), "body");
     assert_eq!(TitlePositional::<Body>::group_id().unwrap(), "body");
     assert_eq!(TitleFlag::<Body>::group_id().unwrap(), "body");
-    assert_eq!(ByteSource::group_id(), None);
+    assert_eq!(ByteSource::<()>::group_id(), None);
 }
 
 #[test]
@@ -854,6 +858,19 @@ fn byte_source_is_a_required_path_with_no_group() {
         !command
             .get_groups()
             .any(|g| g.get_args().any(|id| id == "path"))
+    );
+}
+
+#[test]
+fn a_source_can_state_its_own_help() {
+    let command = ByteSource::<ImportPath>::augment_args(Command::new("tool"));
+    let path = command
+        .get_arguments()
+        .find(|a| a.get_id() == "path")
+        .unwrap();
+    assert_eq!(
+        path.get_help().unwrap().to_string(),
+        "JSON file to import, or `-` for stdin"
     );
 }
 

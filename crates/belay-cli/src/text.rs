@@ -595,15 +595,64 @@ impl<N: TextName> Shape for TitleFlag<N> {
     }
 }
 
+/// The help sentence of a [`ByteSource`] argument. Declare one with
+/// [`source_help!`](crate::source_help).
+///
+/// A `ByteSource` reads a path the same way whatever it holds, but what the
+/// caller passes is the tool's business. Where the default describes something
+/// else, the type states its own sentence rather than leave a lie in `--help`.
+pub trait SourceHelp {
+    /// The help shown under `PATH`. The default suits a file or standard input
+    /// read as bytes, and a directory of them.
+    const HELP: &'static str = "File, directory (html Bundle) or `-` for stdin";
+}
+
+/// A tool that says nothing about the help of its [`ByteSource`], which shows
+/// the default sentence.
+impl SourceHelp for () {}
+
+/// Declares a unit struct that states the help of a [`ByteSource`] argument.
+///
+/// ```
+/// use belay_cli::{ByteSource, SourceHelp, source_help};
+/// use clap::{Args, Command};
+///
+/// source_help!(ImportPath, "JSON file to import, or `-` for stdin");
+///
+/// // A command holds the field `source: ByteSource<ImportPath>`.
+/// let command = ByteSource::<ImportPath>::augment_args(Command::new("tool"));
+/// let path = command.get_arguments().find(|a| a.get_id() == "path").unwrap();
+/// assert_eq!(
+///     path.get_help().unwrap().to_string(),
+///     <ImportPath as SourceHelp>::HELP
+/// );
+/// ```
+#[macro_export]
+macro_rules! source_help {
+    ($ty:ident, $help:literal $(,)?) => {
+        #[derive(Debug, Clone, Copy)]
+        pub struct $ty;
+
+        impl $crate::SourceHelp for $ty {
+            const HELP: &'static str = $help;
+        }
+    };
+}
+
 /// A required `PATH` positional for content taken as raw bytes: a file, a
 /// directory or `-` for standard input.
 ///
 /// [`is_stdin`](Self::is_stdin) and [`path`](Self::path) say what the argument
 /// is without reading anything, so a command can refuse a `-` that is missing a
 /// companion flag before it drains a producer's pipe.
+///
+/// `H` states the help the argument shows; the default is the plain sentence.
+/// Unlike the text types, this one takes no [`TextName`]: the argument is always
+/// `PATH`, and `resolve` takes the limit as an argument.
 #[derive(Debug, Clone)]
-pub struct ByteSource {
+pub struct ByteSource<H: SourceHelp = ()> {
     path: PathBuf,
+    help: PhantomData<H>,
 }
 
 /// Where the content of a [`ByteSource`] is.
@@ -615,7 +664,7 @@ pub enum Source {
     Path(PathBuf),
 }
 
-impl ByteSource {
+impl<H: SourceHelp> ByteSource<H> {
     const ID: &'static str = "path";
 
     /// Whether the path is `-`, so that [`resolve`](Self::resolve) would read
@@ -648,12 +697,12 @@ impl ByteSource {
     fn arg() -> Arg {
         Arg::new(Self::ID)
             .value_name("PATH")
-            .help("File, directory (html Bundle) or `-` for stdin")
+            .help(H::HELP)
             .value_parser(value_parser!(PathBuf))
     }
 }
 
-impl Args for ByteSource {
+impl<H: SourceHelp> Args for ByteSource<H> {
     fn augment_args(command: Command) -> Command {
         command.arg(Self::arg().required(true))
     }
@@ -663,10 +712,13 @@ impl Args for ByteSource {
     }
 }
 
-impl FromArgMatches for ByteSource {
+impl<H: SourceHelp> FromArgMatches for ByteSource<H> {
     fn from_arg_matches(matches: &ArgMatches) -> Result<Self, clap::Error> {
         match matches.get_one::<PathBuf>(Self::ID) {
-            Some(path) => Ok(Self { path: path.clone() }),
+            Some(path) => Ok(Self {
+                path: path.clone(),
+                help: PhantomData,
+            }),
             None => Err(clap::Error::raw(
                 ErrorKind::MissingRequiredArgument,
                 "the `PATH` argument is required\n",
