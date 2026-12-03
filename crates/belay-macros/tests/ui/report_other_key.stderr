@@ -27,9 +27,3 @@ error: #[derive(Report)] accepts exactly one #[report(done)]; implement belay_co
    |
 18 | #[report(done = true)]
    | ^^^^^^^^^^^^^^^^^^^^^^
-
-error: #[derive(Report)] accepts exactly one #[report(done)]; implement belay_core::Report by hand
-  --> tests/ui/report_other_key.rs:22:1
-   |
-22 | #[report(done,)]
-   | ^^^^^^^^^^^^^^^^

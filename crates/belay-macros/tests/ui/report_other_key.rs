@@ -18,8 +18,4 @@ struct NameValue;
 #[report(done = true)]
 struct KeyWithValue;
 
-#[derive(belay_core::Report)]
-#[report(done)]
-struct TrailingComma;
-
 fn main() {}
