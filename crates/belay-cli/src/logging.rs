@@ -27,7 +27,7 @@ impl Cli {
             .get(&variable)
             .and_then(|spec| EnvFilter::try_new(spec).ok())
             .unwrap_or_else(|| EnvFilter::new("info"));
-        let color = self.env().stderr_tty && self.env().get_os("NO_COLOR").is_none();
+        let color = self.env().stderr_tty && !self.env().no_color();
         // A subscriber that is already set is the tool's choice; keep it.
         let _ = tracing_subscriber::fmt()
             .with_env_filter(filter)

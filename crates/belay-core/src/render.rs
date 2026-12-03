@@ -1,9 +1,21 @@
-use crate::{Report, Status, Warning};
+use crate::{Env, Report, Status, Warning};
 
 /// How text output may be decorated.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Style {
     pub color: bool,
+}
+
+impl Style {
+    /// How to decorate text written to standard output: in colour when it is a
+    /// terminal and `NO_COLOR` is unset or empty, as the contract states. A
+    /// surface that has no `Cli`, such as a server's terminal interface, builds
+    /// its style here rather than repeating the rule.
+    pub fn from_env(env: &Env) -> Self {
+        Self {
+            color: env.stdout_tty && !env.no_color(),
+        }
+    }
 }
 
 /// A result that can be written out.

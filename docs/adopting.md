@@ -110,7 +110,7 @@ Set `human_role` to `None`, and leave `human = ...` out of `global_args!`, for a
 * `cli.caller()`: role, author and session. `cli.caller_with_role(role)` is for a command that always runs as one role.
 * `cli.globals()`: the shared flags, such as `--db`.
 * `cli.env()`: the environment, as an `Env`.
-* `cli.format()` and `cli.style()`: the output format and whether to color text.
+* `cli.format()` and `cli.style()`: the output format and whether to color text. Code that renders without a `Cli`, such as a server's terminal interface, calls `belay_core::Style::from_env(env)` instead of repeating the rule.
 * `cli.cwd()`: the working directory.
 
 `Cli` also writes for the command:

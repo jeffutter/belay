@@ -78,6 +78,12 @@ impl Env {
             .filter(|value| !value.is_empty())
     }
 
+    /// Whether `NO_COLOR` asks for no colour, which a value that is set but
+    /// empty does not.
+    pub fn no_color(&self) -> bool {
+        self.get_os("NO_COLOR").is_some()
+    }
+
     /// The first of [`AGENT_MARKERS`] that is set, whatever its value.
     pub fn marker(&self) -> Option<&'static str> {
         AGENT_MARKERS

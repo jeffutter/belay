@@ -121,9 +121,7 @@ impl Cli {
     /// How text results may be decorated: in colour on a terminal, unless
     /// `NO_COLOR` is set.
     pub fn style(&self) -> Style {
-        Style {
-            color: self.env.stdout_tty && self.env.get_os("NO_COLOR").is_none(),
-        }
+        Style::from_env(&self.env)
     }
 
     /// Who is calling. `None` for a tool without a human role.
