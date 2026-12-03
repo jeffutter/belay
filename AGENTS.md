@@ -19,8 +19,13 @@ Run commands from the repository root. Nix sees only files that git knows about,
 | Every lint list entry makes clippy fail | `nix develop -c scripts/check-lints.sh` |
 | `belay-core` has no adapter dependency | `nix develop -c scripts/check-core-deps.sh` |
 | Only public paths and names in the history | `scripts/check-public.sh` |
+| The checks above, as a hook before each commit and push | `lefthook install` once, then `git commit` and `git push` |
 
 `sample-current.sh`, `check-core-deps.sh` and `check-public.sh` each take `--self-test`, which shows that the check can fail.
+
+[lefthook](https://github.com/evilmartians/lefthook) runs the hooks, and `lefthook.yml` holds the commands. The development shell puts `lefthook` on the `PATH`, so run `lefthook install` once after cloning. A commit gets `cargo fmt` on the staged Rust files, staged again when they change, and `cargo clippy` for the workspace they belong to. A push gets `cargo fmt --check` for both workspaces, `cargo clippy` for both, the library's tests and doc tests, the sample's tests, the documentation, then `check-lints.sh`, `check-core-deps.sh` and `sample-current.sh`. That took 31 seconds on a warm `target` directory.
+
+Two notes on the hooks. Lefthook picks its commands from the files in the pushed range, so `lefthook run pre-push --force` runs all of them now. `scripts/check-public.sh` is left out because it scans every ref, where CI runs only its self-test. The hooks build into the local `target` directory, so `nix flake check` stays the full gate.
 
 * Name the sample flake as `./examples/sample`. It reads files above its own directory, which a `path:` reference leaves out.
 * `check-core-deps.sh` runs cargo offline. Outside a Nix build, run `nix develop -c cargo fetch --locked` first.

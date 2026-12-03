@@ -98,6 +98,7 @@
             pkgs.cargo-release
             pkgs.git
             pkgs.jq
+            pkgs.lefthook
           ];
         };
 

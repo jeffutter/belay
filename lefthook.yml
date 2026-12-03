@@ -1,0 +1,62 @@
+# Git hooks, run by lefthook. Run `lefthook install` once after cloning; the
+# development shell puts lefthook on PATH. Each command is one AGENTS.md runs,
+# from the repository root. The library workspace and the sample's separate one
+# are covered apart, because a path belongs to one or the other.
+#
+# `nix flake check` and `nix flake check ./examples/sample` stay the full gate:
+# they build in the sandbox, where a dependency cannot be missing. The sample
+# checks pass `--locked`, as CI does. `scripts/check-public.sh` is not here: it
+# scans every ref, and CI runs only its self-test.
+
+pre-commit:
+  parallel: true
+  commands:
+    fmt:
+      run: cargo fmt -- {staged_files}
+      glob: "crates/**/*.rs"
+      stage_fixed: true
+    fmt-sample:
+      run: >-
+        cargo fmt --manifest-path examples/sample/Cargo.toml
+        -- {staged_files}
+      glob: "examples/**/*.rs"
+      stage_fixed: true
+    clippy:
+      run: cargo clippy --all-targets -- -D warnings
+      glob: "crates/**/*.rs"
+    clippy-sample:
+      run: >-
+        cargo clippy --locked
+        --manifest-path examples/sample/Cargo.toml
+        --all-targets -- -D warnings
+      glob: "examples/**/*.rs"
+
+pre-push:
+  commands:
+    fmt:
+      run: >-
+        cargo fmt --all --check &&
+        cargo fmt --all --check --manifest-path examples/sample/Cargo.toml
+    clippy:
+      run: cargo clippy --all-targets -- -D warnings
+    clippy-sample:
+      run: >-
+        cargo clippy --locked
+        --manifest-path examples/sample/Cargo.toml
+        --all-targets -- -D warnings
+    test:
+      run: cargo nextest run && cargo test --doc
+    test-sample:
+      run: >-
+        cargo nextest run --locked
+        --manifest-path examples/sample/Cargo.toml
+    docs:
+      env:
+        RUSTDOCFLAGS: "-D warnings"
+      run: cargo doc --no-deps --workspace
+    lints:
+      run: scripts/check-lints.sh
+    core-deps:
+      run: scripts/check-core-deps.sh
+    sample-current:
+      run: scripts/sample-current.sh
