@@ -63,7 +63,7 @@ dependencies = [
 
 [[package]]
 name = "belay-cli"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "belay-core",
  "clap",
@@ -78,7 +78,7 @@ dependencies = [
 
 [[package]]
 name = "belay-core"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "belay-macros",
  "serde",
@@ -88,7 +88,7 @@ dependencies = [
 
 [[package]]
 name = "belay-discovery"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "belay-core",
  "serde",
@@ -99,7 +99,7 @@ dependencies = [
 
 [[package]]
 name = "belay-git"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "belay-core",
  "thiserror",
@@ -107,7 +107,7 @@ dependencies = [
 
 [[package]]
 name = "belay-macros"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "heck",
  "proc-macro2",
@@ -136,7 +136,7 @@ dependencies = [
 
 [[package]]
 name = "belay-skill"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "belay-core",
  "clap",
@@ -149,7 +149,7 @@ dependencies = [
 
 [[package]]
 name = "belay-sqlite"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "belay-core",
  "rusqlite",
@@ -159,7 +159,7 @@ dependencies = [
 
 [[package]]
 name = "belay-test"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "belay-core",
  "rustix",
