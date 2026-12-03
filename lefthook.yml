@@ -5,8 +5,7 @@
 #
 # `nix flake check` and `nix flake check ./examples/sample` stay the full gate:
 # they build in the sandbox, where a dependency cannot be missing. The sample
-# checks pass `--locked`, as CI does. `scripts/check-public.sh` is not here: it
-# scans every ref, and CI runs only its self-test.
+# checks pass `--locked`, as CI does.
 
 pre-commit:
   parallel: true

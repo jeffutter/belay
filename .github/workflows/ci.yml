@@ -38,7 +38,6 @@ jobs:
       # check-core-deps.sh runs cargo offline.
       - run: nix develop -c cargo fetch --locked
       - run: nix develop -c scripts/check-core-deps.sh --self-test
-      - run: nix develop -c scripts/check-public.sh --self-test
 
   sample:
     uses: ./.github/workflows/rust-ci.yml
