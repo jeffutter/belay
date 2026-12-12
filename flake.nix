@@ -94,6 +94,7 @@
           packages = [
             # One rust-overlay toolchain for rustc, cargo, rustfmt and clippy.
             pkgs.rust-bin.stable.latest.default
+            pkgs.cargo-audit
             pkgs.cargo-nextest
             pkgs.cargo-release
             pkgs.git
