@@ -243,3 +243,7 @@ Known limits:
 * The reference lists global flags from the root command only. A global argument declared below the root appears nowhere.
 * The test helper that parses the commands shown in the prose stops reading a text as commands after a here document that is never closed.
 * The description is written into the header without quoting, so the tool must choose text that is valid there.
+
+## Completions
+
+A tool prints its shell completions with `completions <shell>`, where `<shell>` is `bash`, `zsh`, `fish`, `elvish` or `powershell`. It is a `local` command that is `hidden_from_skill`. The script is written to standard output unchanged in both formats, so it can be redirected into a file or passed to `source`. It completes the tool's own commands and flags and needs no database or directory. An unknown shell is a parse error, exit 2.

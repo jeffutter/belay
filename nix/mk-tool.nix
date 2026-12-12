@@ -2,7 +2,9 @@
 #
 # `commonArgs` overrides the crane arguments of common-args.nix: its
 # `nativeBuildInputs` and `buildInputs` are appended, and every other key
-# replaces the default. `binary` must accept `skill` and `skill --check <PATH>`.
+# replaces the default. `binary` must accept `skill`, `skill --check <PATH>` and,
+# unless `completions` is false, `completions <shell>` for bash, zsh and fish.
+# The package installs those three completion files.
 # `clippyToml` is the tool's clippy.toml, which must hold every entry of belay's
 # lint list and may hold more.
 # `clippyTestArgs`, when set, adds a second clippy check (`clippy-tests`) with
@@ -17,6 +19,7 @@
 , commonArgs ? { }
 , clippyExtraArgs ? "--all-targets -- -D warnings"
 , clippyTestArgs ? null
+, completions ? true
 , nextestExtraArgs ? ""
 , nativeCheckInputs ? [ ]
 , extraChecks ? { }
@@ -31,10 +34,34 @@ let
   };
   cargoArtifacts = craneLib.buildDepsOnly args;
 
+  # Run the built binary, which cannot be done when cross compiling to a
+  # platform the build machine cannot execute.
+  canComplete = completions && pkgs.stdenv.buildPlatform.canExecute pkgs.stdenv.hostPlatform;
+
   package = craneLib.buildPackage (args // {
     inherit cargoArtifacts;
     doCheck = false; # nextest runs in checks.nextest
+  } // lib.optionalAttrs canComplete {
+    nativeBuildInputs = args.nativeBuildInputs ++ [ pkgs.installShellFiles ];
+    postInstall = (args.postInstall or "") + ''
+      installShellCompletion --cmd ${binary} \
+        --bash <($out/bin/${binary} completions bash) \
+        --zsh <($out/bin/${binary} completions zsh) \
+        --fish <($out/bin/${binary} completions fish)
+    '';
   });
+
+  # Fails unless the package ships a completion file for each shell.
+  completionFiles = pkgs.runCommand "${pname}-completions" { } ''
+    for file in \
+      share/bash-completion/completions/${binary}.bash \
+      share/zsh/site-functions/_${binary} \
+      share/fish/vendor_completions.d/${binary}.fish
+    do
+      test -s ${package}/$file || { echo "missing or empty: $file" >&2; exit 1; }
+    done
+    touch $out
+  '';
 
   # SKILL.md as this build generates it. Fails if `skill --check` disagrees.
   skill = pkgs.runCommand "${pname}-skill" { } ''
@@ -79,6 +106,8 @@ in
       inherit cargoArtifacts nativeCheckInputs;
       cargoNextestExtraArgs = nextestExtraArgs;
     });
+  } // lib.optionalAttrs canComplete {
+    completions = completionFiles;
   } // lib.optionalAttrs (clippyTestArgs != null) {
     clippy-tests = craneLib.cargoClippy (args // {
       inherit cargoArtifacts;

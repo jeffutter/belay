@@ -437,3 +437,15 @@ fn the_skill_shows_the_commands_an_agent_may_see() {
     assert!(skill.contains("\n### `sample seal <NAME>"), "{skill}");
     assert!(!skill.contains("\n### `sample serve"), "{skill}");
 }
+
+#[test]
+fn completions_are_printed_for_every_shell() {
+    for shell in ["bash", "zsh", "fish", "elvish", "powershell"] {
+        let output = Notes::new().run(&["completions", shell]);
+
+        assert_status(&output, Status::Done);
+        let script = String::from_utf8(output.stdout).unwrap();
+        assert!(script.contains("sample"), "{shell}: {script}");
+        assert!(script.contains("put"), "{shell}: {script}");
+    }
+}

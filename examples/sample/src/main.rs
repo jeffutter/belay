@@ -10,8 +10,8 @@ use std::process::ExitCode;
 use std::time::Duration;
 
 use belay_cli::{
-    Cli, CliError, Input, MIB, Parsed, PositionalText, TextError, args_from_process,
-    env_from_process, run_async, text_name,
+    Cli, CliError, Completions, Input, MIB, Parsed, PositionalText, Shell, TextError,
+    args_from_process, env_from_process, run_async, text_name,
 };
 use belay_core::{
     Categorize, Category, Diagnostics, FormatReport, NoProgress, Render, RoleReport, Specs, Style,
@@ -119,6 +119,13 @@ pub(crate) enum Command {
         /// Compare this file with the skill instead of printing it.
         #[arg(long, value_name = "PATH")]
         check: Option<PathBuf>,
+    },
+    /// Print the completions of this tool for a shell.
+    #[belay(local, hidden_from_skill)]
+    Completions {
+        /// The shell to complete for.
+        #[arg(value_enum)]
+        shell: Shell,
     },
     /// Show how this call is set up.
     #[belay(reads, needs_dir)]
@@ -258,6 +265,11 @@ fn main() -> ExitCode {
         Command::Skill { check: Some(path) } => {
             cli.finish(skill().check(&path).map_err(MainError::from))
         }
+        Command::Completions { shell } => cli.finish(Ok::<_, MainError>(Completions::new(
+            Root::command(),
+            shell,
+            TOOL.name,
+        ))),
         Command::Doctor => {
             let result = doctor(&cli);
             cli.finish(result)

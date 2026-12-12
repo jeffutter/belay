@@ -1,4 +1,5 @@
-//! The two commands `mkTool` runs on a tool: `skill` and `skill --check <PATH>`.
+//! The commands `mkTool` runs on a tool: `skill`, `skill --check <PATH>` and
+//! `completions <shell>`.
 
 use std::path::Path;
 use std::process::ExitCode;
@@ -17,6 +18,12 @@ fn main() -> ExitCode {
     match args.as_slice() {
         [command] if command == "skill" => {
             print!("{SKILL}");
+            ExitCode::SUCCESS
+        }
+        [command, shell]
+            if command == "completions" && ["bash", "zsh", "fish"].iter().any(|s| shell == s) =>
+        {
+            println!("# fixture completions");
             ExitCode::SUCCESS
         }
         [command, flag, path] if command == "skill" && flag == "--check" => {
