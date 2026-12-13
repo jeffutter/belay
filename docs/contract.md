@@ -224,7 +224,7 @@ For a linked worktree, `core.worktree` of the shared git directory names the roo
 * A linked worktree of a bare repository whose directory is named `.git` is a **worktree** whose root is the parent of that directory, although nothing is checked out there. The bare directory and its parent are themselves **none**.
 * When `core.worktree` names a directory that does not exist, git cannot read the setting. The main checkout of that repository is **none**. A linked worktree treats the setting as unset: its root is the parent of a git directory named `.git`, and otherwise the scope is **none**.
 
-A directory that does not exist is **none**, so a caller may pass a project root that has been removed. The answer is an `unavailable` error when git cannot be started because it is not installed. It is a `storage` error when git reports a path that cannot be resolved or that contains a newline. Git inherits the environment, so `GIT_DIR` and `GIT_WORK_TREE` apply.
+A directory that does not exist is **none**, so a caller may pass a project root that has been removed. The answer is an `unavailable` error when git cannot be started because it is not installed. It is a `storage` error when the directory exists at the check but was removed afterwards or cannot be entered (it has no execute permission), and when git reports a path that cannot be resolved or that contains a newline. Git inherits the environment, so `GIT_DIR` and `GIT_WORK_TREE` apply.
 
 ## Server discovery
 

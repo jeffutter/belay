@@ -60,6 +60,13 @@ pub enum Error {
         #[source]
         source: io::Error,
     },
+    /// `dir` was removed or cannot be entered.
+    #[error("cannot use directory {}", dir.display())]
+    Dir {
+        dir: PathBuf,
+        #[source]
+        source: io::Error,
+    },
     /// A path git reported cannot be made canonical.
     #[error("cannot resolve {}", path.display())]
     Path {
@@ -73,7 +80,7 @@ impl Categorize for Error {
     fn category(&self) -> Category {
         match self {
             Self::Run { .. } => Category::Unavailable,
-            Self::Path { .. } => Category::Storage,
+            Self::Dir { .. } | Self::Path { .. } => Category::Storage,
         }
     }
 }
@@ -96,7 +103,8 @@ impl Categorize for Error {
 /// caller can name a directory that has been removed.
 ///
 /// An error means the answer is unknown: git could not be started (it is not
-/// installed), or a path it reported cannot be made canonical, which includes
+/// installed), `dir` cannot be entered (it was removed after the check, or
+/// has no execute permission), or a path it reported cannot be made canonical, which includes
 /// a path that contains a newline.
 ///
 /// Git inherits the environment, so `GIT_DIR` and `GIT_WORK_TREE` apply.
@@ -174,7 +182,7 @@ pub struct Head {
 
 /// HEAD of the checkout that contains `dir`. `None` when there is none: `dir`
 /// does not exist or is outside a repository, or the repository has no commits.
-/// An error means git could not be started.
+/// An error means git could not be started, or `dir` cannot be entered.
 pub fn head(dir: &Path) -> Result<Option<Head>, Error> {
     let Some(sha) = git_text(dir, &["rev-parse", "--verify", "-q", "HEAD^{commit}"])? else {
         return Ok(None);
@@ -250,10 +258,7 @@ fn git(dir: &Path, args: &[&str]) -> Result<Option<Vec<u8>>, Error> {
         .current_dir(dir)
         .args(args)
         .output()
-        .map_err(|source| Error::Run {
-            dir: dir.to_path_buf(),
-            source,
-        })?;
+        .map_err(|source| spawn_error(dir, source))?;
     if !output.status.success() {
         return Ok(None);
     }
@@ -264,10 +269,49 @@ fn git(dir: &Path, args: &[&str]) -> Result<Option<Vec<u8>>, Error> {
     Ok(Some(stdout))
 }
 
+/// Why starting git in `dir` failed. std reports a missing program and a bad
+/// working directory alike (`NotFound` for both), so the error kind cannot tell
+/// them apart. A stat of `dir/.` needs search permission on `dir` and fails when
+/// `dir` is gone: if it fails, the directory is the problem, otherwise git is.
+fn spawn_error(dir: &Path, source: io::Error) -> Error {
+    match fs::metadata(dir.join(".")) {
+        Err(probe) => Error::Dir {
+            dir: dir.to_path_buf(),
+            source: probe,
+        },
+        Ok(_) => Error::Run {
+            dir: dir.to_path_buf(),
+            source,
+        },
+    }
+}
+
 fn path_from(bytes: Vec<u8>) -> PathBuf {
     OsString::from_vec(bytes).into()
 }
 
 fn canonical(path: PathBuf) -> Result<PathBuf, Error> {
     fs::canonicalize(&path).map_err(|source| Error::Path { path, source })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_failed_spawn_in_a_removed_directory_is_a_directory_error() {
+        let temp = tempfile::tempdir().unwrap();
+        let gone = temp.path().join("gone");
+        let error = spawn_error(&gone, io::Error::from(io::ErrorKind::NotFound));
+        assert!(matches!(error, Error::Dir { .. }), "{error:?}");
+        assert_eq!(error.category(), Category::Storage);
+    }
+
+    #[test]
+    fn a_failed_spawn_in_an_existing_directory_is_a_run_error() {
+        let temp = tempfile::tempdir().unwrap();
+        let error = spawn_error(temp.path(), io::Error::from(io::ErrorKind::NotFound));
+        assert!(matches!(error, Error::Run { .. }), "{error:?}");
+        assert_eq!(error.category(), Category::Unavailable);
+    }
 }

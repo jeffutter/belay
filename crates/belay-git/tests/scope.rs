@@ -29,14 +29,21 @@ fn clean(command: &mut Command) -> &mut Command {
 /// change safely. So the test named `name` runs again in a child with a clean
 /// environment; `true` tells the caller that the child has done its work.
 fn ran_isolated(name: &str) -> bool {
+    ran_with_path(name, None)
+}
+
+/// [`ran_isolated`], with `path` as the child's `PATH` when given.
+fn ran_with_path(name: &str, path: Option<&Path>) -> bool {
     if env::var_os(ISOLATED).is_some() {
         return false;
     }
-    let output = clean(&mut Command::new(env::current_exe().unwrap()))
-        .args([name, "--exact"])
-        .env(ISOLATED, "1")
-        .output()
-        .unwrap();
+    let mut command = Command::new(env::current_exe().unwrap());
+    clean(&mut command);
+    command.args([name, "--exact"]).env(ISOLATED, "1");
+    if let Some(path) = path {
+        command.env("PATH", path);
+    }
+    let output = command.output().unwrap();
     let stdout = String::from_utf8_lossy(&output.stdout);
     let stderr = String::from_utf8_lossy(&output.stderr);
     assert!(output.status.success(), "{stdout}{stderr}");
@@ -482,4 +489,39 @@ fn root_is_the_root_checkout_or_none() {
         worktree: PathBuf::from("/repo-wt"),
     };
     assert_eq!(worktree.root(), Some(root.as_path()));
+}
+
+#[test]
+fn a_missing_git_is_unavailable() {
+    let (_temp, base) = sandbox();
+    let empty = base.join("empty");
+    let work = base.join("work");
+    fs::create_dir(&empty).unwrap();
+    fs::create_dir(&work).unwrap();
+    if ran_with_path("a_missing_git_is_unavailable", Some(&empty)) {
+        return;
+    }
+    let error = detect(&work).unwrap_err();
+    assert!(matches!(error, Error::Run { .. }), "{error:?}");
+    assert_eq!(error.category(), Category::Unavailable);
+}
+
+#[test]
+fn a_directory_without_execute_permission_is_a_directory_error() {
+    use std::os::unix::fs::PermissionsExt;
+
+    let (_temp, base) = sandbox();
+    let locked = base.join("locked");
+    fs::create_dir(&locked).unwrap();
+    fs::set_permissions(&locked, fs::Permissions::from_mode(0o000)).unwrap();
+    // Root enters any directory, so the test has nothing to show.
+    let enterable = fs::metadata(locked.join(".")).is_ok();
+    let result = detect(&locked);
+    fs::set_permissions(&locked, fs::Permissions::from_mode(0o755)).unwrap();
+    if enterable {
+        return;
+    }
+    let error = result.unwrap_err();
+    assert!(matches!(error, Error::Dir { .. }), "{error:?}");
+    assert_eq!(error.category(), Category::Storage);
 }
