@@ -422,6 +422,19 @@ fn empty_diagnostics_are_an_empty_result() {
     assert!(empty.warnings().is_empty());
 }
 
+#[test]
+fn problems_make_diagnostics_findings() {
+    let broken = Diagnostics {
+        problems: vec!["x".to_owned()],
+        ..Diagnostics::default()
+    };
+    assert_eq!(broken.status(), Status::Findings);
+    assert_eq!(broken.status().exit(), 1);
+    assert_eq!(broken.json().unwrap(), r#"{"problems":["x"]}"#);
+    assert_eq!(broken.text(&PLAIN), "problem: x");
+    assert_eq!(Diagnostics::default().status(), Status::Done);
+}
+
 fn filled() -> Diagnostics {
     Diagnostics {
         role: Some(RoleReport {
@@ -448,6 +461,10 @@ fn filled() -> Diagnostics {
             version: None,
             pid: Some(42),
         }),
+        problems: vec![
+            "ffmpeg is missing".to_owned(),
+            "no browser found".to_owned(),
+        ],
         tool_fields: [
             ("zone".to_owned(), json!("a")),
             ("extra".to_owned(), json!({"count": 2, "items": [1, 2]})),
@@ -477,6 +494,7 @@ fn filled_diagnostics_serialize_with_tool_fields_at_the_top_level() {
                 "version": null,
                 "pid": 42
             },
+            "problems": ["ffmpeg is missing", "no browser found"],
             "zone": "a",
             "extra": {"count": 2, "items": [1, 2]}
         })
@@ -495,6 +513,8 @@ fn filled_diagnostics_render_one_line_per_part_then_per_tool_field() {
             "server: running at 127.0.0.1:80, version unknown, pid 42",
             r#"extra: {"count":2,"items":[1,2]}"#,
             r#"zone: "a""#,
+            "problem: ffmpeg is missing",
+            "problem: no browser found",
         ]
         .join("\n")
     );

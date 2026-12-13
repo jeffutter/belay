@@ -19,8 +19,14 @@ pub struct Diagnostics {
     /// `None` for a tool that has no server.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub server: Option<ServerReport>,
+    /// Problems the tool found with its setup; any makes the status
+    /// `Findings`. The tool pushes each one itself: a database or server part
+    /// that reports a problem does not count here by itself.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub problems: Vec<String>,
     /// The tool's own facts, written beside the parts above. The keys `role`,
-    /// `format`, `database`, `scope` and `server` are reserved for those parts.
+    /// `format`, `database`, `scope`, `server` and `problems` are reserved for
+    /// those parts.
     #[serde(flatten)]
     pub tool_fields: BTreeMap<String, serde_json::Value>,
 }
@@ -76,7 +82,11 @@ pub enum ServerReport {
 
 impl Report for Diagnostics {
     fn status(&self) -> Status {
-        Status::Done
+        if self.problems.is_empty() {
+            Status::Done
+        } else {
+            Status::Findings
+        }
     }
 
     fn warnings(&self) -> &[Warning] {
@@ -89,8 +99,8 @@ impl Render for Diagnostics {
         serde_json::to_string(self)
     }
 
-    /// One line for each present part, then one for each tool field, with no
-    /// newline at the end.
+    /// One line for each present part, then one for each tool field, then one
+    /// `problem:` line for each problem, with no newline at the end.
     fn text(&self, _style: &Style) -> String {
         let role = self.role.as_ref().map(|report| {
             let reason = role_reason_name(report.reason);
@@ -111,10 +121,15 @@ impl Render for Diagnostics {
             .tool_fields
             .iter()
             .map(|(key, value)| format!("{key}: {value}"));
+        let problems = self
+            .problems
+            .iter()
+            .map(|problem| format!("problem: {problem}"));
         [role, format, database, scope, server]
             .into_iter()
             .flatten()
             .chain(tool_fields)
+            .chain(problems)
             .collect::<Vec<_>>()
             .join("\n")
     }
