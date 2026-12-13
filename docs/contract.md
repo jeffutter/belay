@@ -14,7 +14,7 @@ belay guarantees a rule only when the tool uses the matching part of belay, as [
 | 3 | `not_found` | Missing target or no running server | Check the id, or start the server |
 | 4 | `invalid`, `refused` | Content the tool rejected, or an action its rules block | Read the message. Do not retry unchanged |
 | 5 | `conflict` | Another writer got there first | Read the current state, merge, then retry. Do not drop the check that failed |
-| 6 | | Unused | |
+| 6 | `unavailable` | A program the tool needs is missing or cannot run | Install it or enter the dev shell, run `doctor` if the tool has one, then retry |
 | 7 | | Timed out, and a result is printed | Run the command again to keep waiting |
 | 8 | `storage`, `busy` | Database, schema or file system error | Retry once if the code is `busy`. Otherwise report it |
 
@@ -48,6 +48,7 @@ Each error has a category, which fixes its code, its exit status and the HTTP st
 | `conflict` | 5 | 409 |
 | `storage` | 8 | 500 |
 | `busy` | 8 | 503 |
+| `unavailable` | 6 | 503 |
 
 A command line that does not parse is a `usage` error in the same shape. `--help` and `--version` print to standard output and exit 0. Usage lines, in help and in these errors, list the positional arguments in the order they are typed, including the case where a flag replaces one. A command group called without its subcommand exits 2. In the text format it prints the group's help on standard error. For a call that doesn't specify a command at all, a tool can print its help on standard output and exit 2, as the sample does.
 
@@ -190,7 +191,7 @@ For a linked worktree, `core.worktree` of the shared git directory names the roo
 * A linked worktree of a bare repository whose directory is named `.git` is a **worktree** whose root is the parent of that directory, although nothing is checked out there. The bare directory and its parent are themselves **none**.
 * When `core.worktree` names a directory that does not exist, git cannot read the setting. The main checkout of that repository is **none**. A linked worktree treats the setting as unset: its root is the parent of a git directory named `.git`, and otherwise the scope is **none**.
 
-A directory that does not exist is **none**, so a caller may pass a project root that has been removed. The answer is a `storage` error when git cannot be started because it is not installed. It is also a `storage` error when git reports a path that cannot be resolved or that contains a newline. Git inherits the environment, so `GIT_DIR` and `GIT_WORK_TREE` apply.
+A directory that does not exist is **none**, so a caller may pass a project root that has been removed. The answer is an `unavailable` error when git cannot be started because it is not installed. It is a `storage` error when git reports a path that cannot be resolved or that contains a newline. Git inherits the environment, so `GIT_DIR` and `GIT_WORK_TREE` apply.
 
 ## Server discovery
 
@@ -226,7 +227,7 @@ hash: <SHA-256 of the body, in hexadecimal>
 
 The file ends with one newline and is printed unchanged in both formats.
 
-The body is the tool's template with each `{{slot}}` replaced. The template must use every slot, including the built-in `reference` and `input`. `input` shows how to pass long text through a here document. The reference holds the global flags, then a section for each command that the tool's records put in the skill (usage line, description and arguments), then the exit table without status 6. A tool may replace the advice for a status.
+The body is the tool's template with each `{{slot}}` replaced. The template must use every slot, including the built-in `reference` and `input`. `input` shows how to pass long text through a here document. The reference holds the global flags, then a section for each command that the tool's records put in the skill (usage line, description and arguments), then the exit table. A tool may replace the advice for a status.
 
 A check compares a file byte for byte and prints the path with its state:
 

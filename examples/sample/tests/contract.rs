@@ -449,3 +449,20 @@ fn completions_are_printed_for_every_shell() {
         assert!(script.contains("put"), "{shell}: {script}");
     }
 }
+
+#[test]
+fn a_missing_git_is_unavailable_in_both_formats() {
+    let notes = Notes::new();
+    let empty = notes.directory.path().join("empty");
+    std::fs::create_dir(&empty).unwrap();
+    let path = empty.to_str().unwrap();
+
+    let json = notes.run_with(&["doctor", "--json"], &[("PATH", path)]);
+    assert_error(&json, Category::Unavailable);
+
+    let text = notes.run_with(&["doctor", "--text"], &[("PATH", path)]);
+    assert_eq!(text.status.code(), Some(6));
+    assert!(text.stdout.is_empty());
+    let stderr = String::from_utf8_lossy(&text.stderr);
+    assert!(stderr.starts_with("error: cannot run git in "), "{stderr}");
+}

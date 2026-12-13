@@ -8,9 +8,6 @@ use clap::{Arg, ArgAction, ArgGroup, Command};
 
 use crate::{Error, Skill};
 
-/// The exit status that is never assigned, which the table leaves out.
-pub(crate) const RETIRED_EXIT: u8 = 6;
-
 /// The name of the subcommand `clap` generates.
 const HELP: &str = "help";
 
@@ -285,7 +282,7 @@ fn exit_table(advice: &[(u8, &str)]) -> String {
         "| Code | Name | Meaning | What to do |\n\
          | --- | --- | --- | --- |",
     );
-    for row in EXIT_TABLE.iter().filter(|row| row.code != RETIRED_EXIT) {
+    for row in EXIT_TABLE.iter() {
         let names: Vec<String> = row.names.iter().map(|name| format!("`{name}`")).collect();
         let advice = advice
             .iter()

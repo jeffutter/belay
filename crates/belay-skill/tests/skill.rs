@@ -354,7 +354,7 @@ fn a_description_of_two_lines_is_an_error() {
 
 #[test]
 fn advice_for_a_code_without_a_row_is_an_error() {
-    for code in [6, 9] {
+    for code in [9, 10] {
         let advice = [(code, "text")];
         let mut skill = skill(BUILT_INS, &[]);
         skill.advice = &advice;

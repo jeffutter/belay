@@ -57,7 +57,12 @@ pub const EXIT_TABLE: &[ExitRow] = &[
         "Another writer got there first",
         "Read the current state, merge, then retry. Do not drop the check that failed.",
     ),
-    row(6, &[], "Retired, never assigned", ""),
+    row(
+        6,
+        &["unavailable"],
+        "A program the tool needs is missing or cannot run",
+        "Install it or enter the dev shell, run `doctor` if the tool has one, then retry.",
+    ),
     row(
         7,
         &[],

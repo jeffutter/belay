@@ -14,6 +14,7 @@ pub enum Category {
     Conflict,
     Storage,
     Busy,
+    Unavailable,
 }
 
 impl Category {
@@ -28,6 +29,7 @@ impl Category {
             Self::Conflict => "conflict",
             Self::Storage => "storage",
             Self::Busy => "busy",
+            Self::Unavailable => "unavailable",
         }
     }
 
@@ -39,6 +41,7 @@ impl Category {
             Self::NotFound => 3,
             Self::Invalid | Self::Refused => 4,
             Self::Conflict => 5,
+            Self::Unavailable => 6,
             Self::Storage | Self::Busy => 8,
         }
     }
@@ -51,7 +54,7 @@ impl Category {
             Self::Conflict => 409,
             Self::Invalid | Self::Refused => 422,
             Self::Failure | Self::Storage => 500,
-            Self::Busy => 503,
+            Self::Busy | Self::Unavailable => 503,
         }
     }
 }
@@ -154,6 +157,7 @@ mod tests {
             (Category::Conflict, "conflict", 5, 409),
             (Category::Storage, "storage", 8, 500),
             (Category::Busy, "busy", 8, 503),
+            (Category::Unavailable, "unavailable", 6, 503),
         ];
         for (category, code, exit, http_status) in table {
             assert_eq!(category.code(), code, "{category:?}");

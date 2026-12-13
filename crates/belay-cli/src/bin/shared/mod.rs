@@ -84,6 +84,7 @@ fn category(code: &str) -> Result<Category, String> {
         Category::Conflict,
         Category::Storage,
         Category::Busy,
+        Category::Unavailable,
     ]
     .into_iter()
     .find(|category| category.code() == code)

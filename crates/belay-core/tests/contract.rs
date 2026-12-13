@@ -59,10 +59,9 @@ fn role(flags: &IdentityFlags, env: &Env) -> (Role, RoleReason) {
 fn every_exit_code_appears_once_in_order() {
     let codes: Vec<u8> = EXIT_TABLE.iter().map(|row| row.code).collect();
     assert_eq!(codes, [0, 1, 2, 3, 4, 5, 6, 7, 8]);
-    for code in [0, 6, 7] {
+    for code in [0, 7] {
         assert!(EXIT_TABLE[code].names.is_empty(), "{code}");
     }
-    assert_eq!(EXIT_TABLE[6].advice, "");
 }
 
 #[test]
@@ -76,6 +75,7 @@ fn every_category_has_a_row_that_lists_its_code() {
         Category::Conflict,
         Category::Storage,
         Category::Busy,
+        Category::Unavailable,
     ];
     for category in categories {
         let row = EXIT_TABLE

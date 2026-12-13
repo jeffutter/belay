@@ -36,6 +36,7 @@ fn each_category_exits_with_its_status_and_code() {
         ("conflict", 5),
         ("storage", 8),
         ("busy", 8),
+        ("unavailable", 6),
     ] {
         let json = tool(&["fail", code]);
         assert_eq!(json.status, Some(status), "{code}");

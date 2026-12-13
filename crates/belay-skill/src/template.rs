@@ -4,7 +4,7 @@ use std::fmt::Write as _;
 
 use sha2::{Digest, Sha256};
 
-use crate::reference::{self, RETIRED_EXIT};
+use crate::reference;
 use crate::{Error, Skill};
 
 /// The built-in slot that holds the command reference.
@@ -45,7 +45,7 @@ fn body(skill: &Skill<'_>) -> Result<String, Error> {
     }
     for &(code, _) in skill.advice {
         let has_row = belay_core::EXIT_TABLE.iter().any(|row| row.code == code);
-        if code == RETIRED_EXIT || !has_row {
+        if !has_row {
             return Err(Error::UnknownExit(code));
         }
     }

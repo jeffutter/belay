@@ -72,7 +72,8 @@ pub enum Error {
 impl Categorize for Error {
     fn category(&self) -> Category {
         match self {
-            Self::Run { .. } | Self::Path { .. } => Category::Storage,
+            Self::Run { .. } => Category::Unavailable,
+            Self::Path { .. } => Category::Storage,
         }
     }
 }

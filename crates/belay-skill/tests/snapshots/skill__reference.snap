@@ -77,5 +77,6 @@ Exit codes:
 | 3 | `not_found` | Missing target or no running server | Check the id, or start the server. |
 | 4 | `invalid`, `refused` | Content rejected, or a rule forbids the action | Read the message. Do not retry unchanged. |
 | 5 | `conflict` | Another writer got there first | Read the current state, merge, then retry. Do not drop the check that failed. |
+| 6 | `unavailable` | A program the tool needs is missing or cannot run | Install it or enter the dev shell, run `doctor` if the tool has one, then retry. |
 | 7 |  | Timed out, and a result is printed | Run the command again to keep waiting. |
 | 8 | `storage`, `busy` | Database, schema or file system error | Retry once if the code is busy. Otherwise report it. |
