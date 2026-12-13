@@ -428,6 +428,17 @@ fn status(cli: &Cli) -> Result<Address, MainError> {
 fn doctor(cli: &Cli) -> Result<Diagnostics, MainError> {
     let ctx = context(cli, cli.cwd()?)?;
     let (format, reason) = cli.format();
+    // A git that cannot run is what doctor exists to find, so it is a problem
+    // in the report and not an error that ends the command.
+    let mut problems = Vec::new();
+    let scope = match belay_git::detect(&ctx.cwd) {
+        Ok(scope) => Some(scope.report()),
+        Err(error @ belay_git::Error::Run { .. }) => {
+            problems.push(error.to_string());
+            None
+        }
+        Err(error) => return Err(error.into()),
+    };
     Ok(Diagnostics {
         role: Some(RoleReport {
             role: ctx.caller.role_label,
@@ -441,10 +452,11 @@ fn doctor(cli: &Cli) -> Result<Diagnostics, MainError> {
             cli.env(),
         )?)),
         cache: Some(PathReport::new(&belay_core::cache_dir(&TOOL, cli.env())?)),
-        scope: Some(belay_git::detect(&ctx.cwd)?.report()),
+        scope,
         server: Some(belay_discovery::report::<Address>(&ctx.db, |app| {
             app.address.clone()
         })),
+        problems,
         ..Diagnostics::default()
     })
 }

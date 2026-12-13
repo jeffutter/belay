@@ -468,14 +468,47 @@ fn a_missing_git_is_unavailable_in_both_formats() {
     std::fs::create_dir(&empty).unwrap();
     let path = empty.to_str().unwrap();
 
-    let json = notes.run_with(&["doctor", "--json"], &[("PATH", path)]);
+    let json = notes.run_with(
+        &["put", "a", "one", "--base", "0", "--json"],
+        &[("PATH", path)],
+    );
     assert_error(&json, Category::Unavailable);
 
-    let text = notes.run_with(&["doctor", "--text"], &[("PATH", path)]);
+    let text = notes.run_with(
+        &["put", "a", "one", "--base", "0", "--text"],
+        &[("PATH", path)],
+    );
     assert_eq!(text.status.code(), Some(6));
     assert!(text.stdout.is_empty());
     let stderr = String::from_utf8_lossy(&text.stderr);
     assert!(stderr.starts_with("error: cannot run git in "), "{stderr}");
+}
+
+#[test]
+fn doctor_reports_a_missing_git_as_a_problem_in_both_formats() {
+    let notes = Notes::new();
+    let empty = notes.directory.path().join("empty");
+    std::fs::create_dir(&empty).unwrap();
+    let path = empty.to_str().unwrap();
+
+    let json = notes.run_with(&["doctor", "--json"], &[("PATH", path)]);
+    assert_status(&json, Status::Findings);
+    let report: Value = serde_json::from_slice(&json.stdout).unwrap();
+    let problems = report["problems"].as_array().unwrap();
+    assert!(
+        problems
+            .iter()
+            .any(|problem| problem.as_str().unwrap().contains("cannot run git")),
+        "{report}"
+    );
+    assert!(report.get("scope").is_none(), "{report}");
+    assert!(report.get("database").is_some(), "{report}");
+
+    let text = notes.run_with(&["doctor", "--text"], &[("PATH", path)]);
+    assert_status(&text, Status::Findings);
+    let stdout = String::from_utf8_lossy(&text.stdout);
+    assert!(stdout.contains("problem: cannot run git in "), "{stdout}");
+    assert!(stdout.contains("database"), "{stdout}");
 }
 
 #[test]
