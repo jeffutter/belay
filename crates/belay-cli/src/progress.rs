@@ -40,9 +40,14 @@ pub(crate) fn visible(env: &Env, error_format: Format) -> bool {
 /// hidden. A visible display is registered in [`LIVE`] here, once, because every
 /// bar of the `Cli` shares it.
 pub(crate) fn display(visible: bool) -> MultiProgress {
+    display_in(&LIVE, visible)
+}
+
+/// [`display`] with the registry named, so a test can own it.
+fn display_in(live: &Mutex<Vec<MultiProgress>>, visible: bool) -> MultiProgress {
     if visible {
         let bars = MultiProgress::with_draw_target(ProgressDrawTarget::stderr());
-        LIVE.lock()
+        live.lock()
             .unwrap_or_else(PoisonError::into_inner)
             .push(bars.clone());
         bars
@@ -123,50 +128,24 @@ impl Drop for CliProgress {
 mod tests {
     use std::ffi::OsString;
 
-    use belay_core::ToolInfo;
-
     use super::*;
-    use crate::{Globals, Parsed};
 
-    const TOOL: ToolInfo = ToolInfo {
-        name: "unit",
-        env_prefix: "BELAYT_UNIT",
-        human_role: None,
-        version: "0.0.0",
-    };
-
-    #[derive(clap::Parser)]
-    struct Root {}
-
-    impl Parsed for Root {
-        fn globals(&self) -> Globals {
-            Globals::default()
-        }
-    }
-
-    fn cli(stderr_tty: bool) -> Cli {
-        match Cli::parse::<Root>(&TOOL, vec!["unit".into()], env(stderr_tty, &[])) {
-            Ok((cli, _)) => cli,
-            Err(_) => panic!("the call did not parse"),
-        }
-    }
-
-    // `LIVE` is process-wide, so these two tests rely on nextest running each
-    // test in its own process.
     #[test]
-    fn many_bars_on_one_cli_register_one_display() {
-        let cli = cli(true);
+    fn many_bars_on_one_display_register_one_display() {
+        let live = Mutex::new(Vec::new());
+        let bars = display_in(&live, true);
         for _ in 0..100 {
-            drop(cli.progress());
+            drop(bars.add(ProgressBar::new_spinner()));
         }
-        assert_eq!(LIVE.lock().unwrap().len(), 1);
+        assert_eq!(live.lock().unwrap().len(), 1);
     }
 
     #[test]
-    fn a_hidden_cli_registers_nothing() {
-        let cli = cli(false);
-        drop(cli.progress());
-        assert!(LIVE.lock().unwrap().is_empty());
+    fn a_hidden_display_registers_nothing() {
+        let live = Mutex::new(Vec::new());
+        let bars = display_in(&live, false);
+        drop(bars.add(ProgressBar::new_spinner()));
+        assert!(live.lock().unwrap().is_empty());
     }
 
     fn env(stderr_tty: bool, vars: &[(&str, &str)]) -> Env {
