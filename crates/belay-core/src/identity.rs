@@ -93,8 +93,11 @@ impl Env {
 }
 
 /// Why [`resolve`] chose a [`Role`].
+///
+/// Matching on one needs a wildcard arm, because reasons may be added.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "snake_case")]
+#[non_exhaustive]
 pub enum RoleReason {
     /// The caller stated it.
     Flag,

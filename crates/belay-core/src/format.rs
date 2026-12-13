@@ -12,8 +12,11 @@ pub enum Format {
 }
 
 /// Why [`decide`] chose a [`Format`].
+///
+/// Matching on one needs a wildcard arm, because reasons may be added.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "snake_case")]
+#[non_exhaustive]
 pub enum FormatReason {
     /// `--json` or `--text`.
     Flag,

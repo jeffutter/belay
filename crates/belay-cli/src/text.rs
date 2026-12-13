@@ -126,7 +126,10 @@ impl Categorize for TextError {
 }
 
 /// Why a text argument could not be resolved.
+///
+/// Matching on one needs a wildcard arm, because causes may be added.
 #[derive(Debug, Error)]
+#[non_exhaustive]
 pub enum TextCause {
     #[error("cannot read standard input from a terminal")]
     Terminal,

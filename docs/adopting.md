@@ -123,6 +123,8 @@ Commands that wait run inside `run_async`, which ends the process on SIGINT. A s
 
 A command that writes files for the caller, such as `get --out`, uses `belay_cli::write_tree(dir, files)`. It checks every path and everything already on disk before it writes anything, never follows a symlink below `dir`, and replaces each file atomically. A refusal is `Category::Refused` and a failed write is `Category::Storage`. `TreeError` maps each to its `Category`, so wrap it in the tool's error type.
 
+`Category`, `Status`, `FormatReason`, `RoleReason` and `TextCause` are `#[non_exhaustive]`: a tool mostly builds them (through `Categorize`), and a `match` on one needs a wildcard arm so a new variant does not break the tool. `Format` and `ServerReport` are closed and can be matched exhaustively.
+
 ## 3. Keep the logic separate and record each command
 
 Put command logic in its own module. It takes typed input and returns typed output, and does not parse arguments, print, exit, or read standard input, the environment or the working directory. Its error type has a `Categorize`, which picks the error code and exit status. An error's own text should not repeat its source, because belay appends the causes. See [`logic.rs`](../examples/sample/src/logic.rs).

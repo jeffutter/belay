@@ -1,5 +1,11 @@
 //! Command records, errors, identity, output format and result types shared by
 //! belay crates. Nothing here reads from the process; callers pass an [`Env`].
+//!
+//! Enums that grow are `#[non_exhaustive]`, so a new variant is not a breaking
+//! change: `Category`, `Status`, `FormatReason` and `RoleReason`. Matching on
+//! one from another crate needs a wildcard arm. `Format` (JSON or text) and
+//! `ServerReport` (the states a server can be in) are closed; a new variant of
+//! either is a deliberate breaking change.
 
 mod diagnostics;
 mod error;

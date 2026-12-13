@@ -4,7 +4,23 @@ use serde::{Serialize, Serializer, ser::SerializeStruct};
 
 /// The kind of a failure. It fixes the error code, the process exit status and
 /// the HTTP status.
+///
+/// Tools build categories through [`Categorize`]. Matching on one needs a
+/// wildcard arm, because categories are added over time:
+///
+/// ```
+/// use belay_core::Category;
+///
+/// fn retryable(category: Category) -> bool {
+///     match category {
+///         Category::Unavailable => true,
+///         _ => false,
+///     }
+/// }
+/// assert!(retryable(Category::Unavailable));
+/// ```
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[non_exhaustive]
 pub enum Category {
     Failure,
     Usage,

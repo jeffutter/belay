@@ -1,7 +1,10 @@
 use serde::Serialize;
 
 /// How a command that produced a result ended. A failure is an error instead.
+///
+/// Matching on one needs a wildcard arm, because statuses may be added.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[non_exhaustive]
 pub enum Status {
     Done,
     /// The wait ran out of time.
