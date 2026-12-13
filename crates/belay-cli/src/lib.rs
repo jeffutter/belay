@@ -4,7 +4,8 @@
 //!
 //! 1. [`Cli::parse`] with [`args_from_process`] and [`env_from_process`]. On
 //!    `Err`, return that status.
-//! 2. Run the command, inside [`run_async`] if it waits.
+//! 2. Run the command, inside [`run_async`] if it waits. A long command gets
+//!    its [`belay_core::Progress`] from [`Cli::progress`].
 //! 3. Return [`Cli::finish`] of its result.
 //!
 //! A server uses [`shutdown_signal`] instead of `run_async`. A command that
@@ -19,6 +20,7 @@ mod global;
 mod logging;
 mod output;
 mod parse;
+mod progress;
 mod run_async;
 mod shutdown;
 mod text;
@@ -31,6 +33,7 @@ pub use contract::{Contract, ContractError, ContractReply, IndexEntry};
 pub use flag::{EnvFlag, FlagCause, FlagError, stated, variable};
 pub use global::{GlobalFlags, Globals, SharedArgs};
 pub use parse::{Cli, Parsed, args_from_process, env_from_process};
+pub use progress::CliProgress;
 pub use run_async::{CliError, run_async};
 pub use shutdown::shutdown_signal;
 pub use text::{

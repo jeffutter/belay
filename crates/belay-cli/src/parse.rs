@@ -12,6 +12,7 @@ use belay_core::{
     Style, ToolInfo, decide, resolve,
 };
 use clap::error::ErrorKind;
+use indicatif::MultiProgress;
 
 use crate::output::{deliver, print_error};
 use crate::{CliError, Globals, usage_in_typed_order};
@@ -34,6 +35,8 @@ pub struct Cli {
     pub(crate) error_format: Format,
     pub(crate) out: RefCell<Box<dyn Write>>,
     pub(crate) err: RefCell<Box<dyn Write>>,
+    /// Every progress bar of the call, drawn on standard error or hidden.
+    pub(crate) bars: MultiProgress,
 }
 
 impl Cli {
@@ -88,6 +91,7 @@ impl Cli {
             ExitCode::from(Category::Usage.exit())
         })?;
 
+        let bars = crate::progress::display(crate::progress::visible(&env, error_format));
         let cli = Cli {
             tool,
             env,
@@ -97,6 +101,7 @@ impl Cli {
             error_format,
             out: RefCell::new(Box::new(io::stdout())),
             err: RefCell::new(Box::new(io::stderr())),
+            bars,
         };
         Ok((cli, parsed))
     }

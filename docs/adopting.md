@@ -187,7 +187,14 @@ struct Saved {
 }
 ```
 
-`Render` gives the JSON form and the text form. It also has `raw`, which defaults to `None`. Override it to return bytes that replace both formats. `Diagnostics` in `belay-core` is a ready result for a `doctor` command. A `doctor` that finds its setup broken pushes each problem, as one line of text, onto `Diagnostics::problems`. The result then ends as `Findings` with exit 1, and the problems show in the JSON `problems` array and as `problem:` lines in the text form. A part such as `database` that reports a problem does not count by itself; the tool decides. `config`, `cache` and `problems` are among the reserved keys, so they cannot be `tool_fields` keys. A long-running command can report to a `Progress`.
+`Render` gives the JSON form and the text form. It also has `raw`, which defaults to `None`. Override it to return bytes that replace both formats. `Diagnostics` in `belay-core` is a ready result for a `doctor` command. A `doctor` that finds its setup broken pushes each problem, as one line of text, onto `Diagnostics::problems`. The result then ends as `Findings` with exit 1, and the problems show in the JSON `problems` array and as `problem:` lines in the text form. A part such as `database` that reports a problem does not count by itself; the tool decides. `config`, `cache` and `problems` are among the reserved keys, so they cannot be `tool_fields` keys. A long-running command can report to a `Progress`: the logic takes `&dyn Progress` and calls `report(done, total, message)`, and the adapter passes `&cli.progress()`. That draws a bar on a terminal and nothing for an agent, a pipe or the JSON format (see "Progress" in the contract).
+
+```rust
+let progress = cli.progress();
+let result = run_async(logic::wait(&ctx, input, &progress));
+```
+
+A tool that logs calls `cli.init_logging()`, so its log lines do not tear the bar.
 
 A command with several result types returns a `Reply`. It holds any `Render` value (`Reply::new(result)`) and delegates to it. That saves the tool a wrapper of its own, since Rust doesn't let a tool write `Render` for `Box<dyn Render>`. `RawText` is a result of plain text written unchanged in both formats, with the status the command ends with: `RawText::line(text)`, `RawText::line_findings(text)` (exit 1), `RawText::done(bytes)`, `RawText::findings(bytes)`, and `RawText::empty()` for a command that doesn't print anything.
 

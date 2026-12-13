@@ -91,6 +91,8 @@ pub fn run_async<F: Future>(f: F) -> Result<F::Output, CliError> {
         }
         None => {
             drop(runtime);
+            // The caller's progress display is not dropped on this path.
+            crate::progress::clear_live();
             signal_hook::low_level::emulate_default_handler(SIGINT).map_err(CliError::Runtime)?;
             // The default action of SIGINT ends the process before this.
             std::process::abort()

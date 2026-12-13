@@ -4,9 +4,11 @@
 //! (`tracing::info!` and the others). [`Cli::init_logging`] decides where they
 //! go: standard error, so that standard output keeps only results.
 
-use std::io;
+use std::io::{self, Write};
 
+use indicatif::MultiProgress;
 use tracing_subscriber::EnvFilter;
+use tracing_subscriber::fmt::MakeWriter;
 
 use crate::Cli;
 
@@ -32,7 +34,30 @@ impl Cli {
         let _ = tracing_subscriber::fmt()
             .with_env_filter(filter)
             .with_ansi(color)
-            .with_writer(io::stderr)
+            .with_writer(SuspendedStderr(self.bars.clone()))
             .try_init();
+    }
+}
+
+/// Standard error, written with the progress bars lifted off the screen, so a
+/// log line is not torn by a bar and the bar is drawn again after it.
+#[derive(Clone)]
+struct SuspendedStderr(MultiProgress);
+
+impl<'a> MakeWriter<'a> for SuspendedStderr {
+    type Writer = Self;
+
+    fn make_writer(&'a self) -> Self {
+        self.clone()
+    }
+}
+
+impl Write for SuspendedStderr {
+    fn write(&mut self, buf: &[u8]) -> io::Result<usize> {
+        self.0.suspend(|| io::stderr().write(buf))
+    }
+
+    fn flush(&mut self) -> io::Result<()> {
+        io::stderr().flush()
     }
 }

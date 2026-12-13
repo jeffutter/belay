@@ -14,8 +14,8 @@ use belay_cli::{
     args_from_process, env_from_process, run_async, text_name,
 };
 use belay_core::{
-    Categorize, Category, Diagnostics, FormatReport, NoProgress, PathReport, Render, RoleReport,
-    Specs, Style, ToolInfo,
+    Categorize, Category, Diagnostics, FormatReport, PathReport, Render, RoleReport, Specs, Style,
+    ToolInfo,
 };
 use belay_discovery::{Claim, ServerStatus};
 use belay_skill::Skill;
@@ -264,9 +264,11 @@ fn main() -> ExitCode {
                 after,
                 timeout: Duration::from_secs(timeout),
             };
+            // A bar on a terminal; nothing for an agent, a pipe or JSON.
+            let progress = cli.progress();
             // No directory is needed here either.
             let result = context(&cli, PathBuf::new())
-                .and_then(|ctx| Ok(run_async(logic::wait(&ctx, input, &NoProgress))??));
+                .and_then(|ctx| Ok(run_async(logic::wait(&ctx, input, &progress))??));
             cli.finish(result)
         }
         Command::Serve { port } => {

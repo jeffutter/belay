@@ -233,6 +233,17 @@ fn a_wait_times_out() {
 }
 
 #[test]
+fn a_wait_draws_no_progress_without_a_terminal() {
+    let notes = Notes::new();
+    notes.ok(&["put", "a", "one", "--base", "0"]);
+
+    let output = notes.run(&["wait", "a", "--after", "1", "--timeout", "1"]);
+
+    assert!(output.stderr.is_empty(), "{:?}", output.stderr);
+    assert_eq!(result(&output)["timed_out"], true);
+}
+
+#[test]
 fn a_write_wakes_a_wait() {
     let notes = Notes::new();
     notes.ok(&["put", "a", "one", "--base", "0"]);

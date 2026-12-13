@@ -10,7 +10,7 @@ A tool calls belay. belay does not run the tool: domain logic, database schemas,
 |---|---|
 | `belay-core` | Error categories, the exit table, result status and warnings, caller identity, output format choice, command records, diagnostics and progress reporting |
 | `belay-macros` | The `Specs` and `Report` derives, used through `belay-core` |
-| `belay-cli` | Parsing, the shared flags, text arguments, output, the runner for commands that wait, and the lint list |
+| `belay-cli` | Parsing, the shared flags, text arguments, output, the runner for commands that wait, a terminal progress bar, and the lint list |
 | `belay-sqlite` | The database path, opening, migration and write transactions |
 | `belay-git` | Which repository or worktree a directory belongs to |
 | `belay-discovery` | How a command finds the running server of a database |

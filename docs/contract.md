@@ -69,6 +69,16 @@ A result goes to standard output. A command that produced a result ends with one
 
 A warning is something the caller should know that did not stop the command. It goes to standard error as `warning: <message>`, one for each warning, in both formats. The warnings of a result are written after the result. Warnings of a call that then fails come before the error, so the error is the last thing on standard error.
 
+## Progress
+
+A long-running command shows progress through `Cli::progress`, which gives its logic a `Progress`.
+
+* Progress goes to standard error, never standard output, so a result stays parseable.
+* It is drawn only when standard error is a terminal, the format of errors is text, and no agent marker is set. In every other case, including the JSON format, `report` does nothing and standard error holds only what this contract says it holds: no periodic lines, no escape sequences.
+* The display is never coloured, so `NO_COLOR` changes nothing.
+* The bar is lifted off the screen for each log line, warning and result, and removed before `finish` writes the result. Warnings still follow the result, and the error is still the last thing on standard error.
+* On SIGINT in `run_async` the bar is cleared before the process ends by the signal. The cursor is never hidden.
+
 When a reader closes a pipe, writing to that stream stops and nothing else changes: the exit status stays. Any other failure to write the result or a warning is a `storage` error with status 8, whatever status the result had. A result that cannot be serialized is a `failure` with status 1.
 
 ## Role, author and session

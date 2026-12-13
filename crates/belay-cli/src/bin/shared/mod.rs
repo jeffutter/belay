@@ -7,7 +7,9 @@ use belay_cli::{
     Cli, CliError, Input, MIB, Parsed, PositionalText, args_from_process, env_from_process,
     run_async, text_name,
 };
-use belay_core::{Categorize, Category, Render, Report, Status, Style, ToolInfo, Warning};
+use belay_core::{
+    Categorize, Category, Progress as _, Render, Report, Status, Style, ToolInfo, Warning,
+};
 use clap::{Subcommand, ValueEnum};
 use serde::Serialize;
 use thiserror::Error;
@@ -52,6 +54,15 @@ pub enum Command {
         id: String,
         #[command(flatten)]
         body: PositionalText<Body>,
+    },
+    /// Reports progress, then ends with a result
+    Progress {
+        /// Writes a log line and a warning in the middle of the run
+        #[arg(long)]
+        noise: bool,
+        /// Raises SIGINT while the progress is shown
+        #[arg(long)]
+        interrupt: bool,
     },
     /// Waits until it is interrupted
     Hang {
@@ -267,6 +278,30 @@ fn dispatch(cli: Cli, command: Command) -> ExitCode {
             let db = cli.globals().db.as_ref();
             let db = db.map(|db| db.to_string_lossy().into_owned());
             done(cli, Json(Database { db }))
+        }
+        Command::Progress { noise, interrupt } => {
+            let progress = cli.progress();
+            progress.report(1, Some(3), "step one");
+            if noise {
+                cli.init_logging();
+                tracing::warn!("a log line");
+                cli.warn(&Warning("a warning".to_owned()));
+            }
+            progress.report(2, Some(3), "step two");
+            if interrupt {
+                let waited = run_async(async {
+                    let _ = signal_hook::low_level::raise(signal_hook::consts::SIGINT);
+                    pending::<Result<Raw, CliError>>().await
+                });
+                return cli.finish(waited.and_then(|result| result));
+            }
+            done(
+                cli,
+                Outcomes {
+                    outcome: Outcome::Done,
+                    warnings: vec![Warning("a result warning".to_owned())],
+                },
+            )
         }
         Command::Hang { after_a_run } => {
             if after_a_run && let Err(error) = run_async(async {}) {
