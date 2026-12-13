@@ -1,5 +1,7 @@
 /// Which roles may run a command.
 ///
+/// Closed: any role, or one of the two sides.
+///
 /// This only describes the rule; the command's own logic enforces it.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum RolesAllowed {

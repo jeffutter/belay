@@ -99,6 +99,8 @@ impl Render for Generated {
 }
 
 /// How an installed skill file compares with the generated one.
+///
+/// Closed: a file is current, different or missing, and nothing else.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "lowercase")]
 pub enum SkillState {
@@ -143,7 +145,10 @@ impl Render for SkillCheck {
 }
 
 /// Why a skill could not be generated or checked.
+///
+/// Matching on one needs a wildcard arm, because causes may be added.
 #[derive(Debug, Error)]
+#[non_exhaustive]
 pub enum Error {
     #[error("the skill template names an unknown slot {0}")]
     UnknownSlot(String),

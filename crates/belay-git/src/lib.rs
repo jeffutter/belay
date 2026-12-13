@@ -13,6 +13,8 @@ use belay_core::{Categorize, Category, ScopeReport};
 
 /// The part of the file system a directory is scoped to. [`detect`] returns
 /// canonical paths, which on Unix may be any bytes.
+///
+/// Closed: a directory is in no repository, a root checkout or a linked worktree.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Scope {
     /// No root checkout: see [`detect`].
@@ -51,7 +53,10 @@ impl Scope {
 }
 
 /// Why the scope of a directory could not be decided.
+///
+/// Matching on one needs a wildcard arm, because causes may be added.
 #[derive(Debug, thiserror::Error)]
+#[non_exhaustive]
 pub enum Error {
     /// Git could not be started in `dir`.
     #[error("cannot run git in {}", dir.display())]

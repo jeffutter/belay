@@ -113,7 +113,10 @@ impl<T: Serialize + StatusText> Render for ServerStatus<T> {
 }
 
 /// Why a server could not be started, or could not be asked for its status.
+///
+/// Matching on one needs a wildcard arm, because causes may be added.
 #[derive(Debug, thiserror::Error)]
+#[non_exhaustive]
 pub enum Error {
     /// The lock file cannot be opened or locked.
     #[error("cannot lock {}", path.display())]

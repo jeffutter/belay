@@ -17,7 +17,10 @@ pub struct TreeFile<'a> {
 }
 
 /// Why [`write_tree`] wrote nothing, or stopped.
+///
+/// Matching on one needs a wildcard arm, because causes may be added.
 #[derive(Debug, Error)]
+#[non_exhaustive]
 pub enum TreeError {
     /// A path is empty, absolute, or has an empty, `.` or `..` component, a
     /// backslash or a NUL.

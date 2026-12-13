@@ -659,6 +659,8 @@ pub struct ByteSource<H: SourceHelp = ()> {
 }
 
 /// Where the content of a [`ByteSource`] is.
+///
+/// Closed: the content is on standard input or at a path, and nothing else.
 #[derive(Debug, PartialEq, Eq)]
 pub enum Source {
     /// The bytes of standard input, unchanged and possibly empty.

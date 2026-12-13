@@ -29,7 +29,10 @@ pub enum FormatReason {
 }
 
 /// The format or the identity of a call cannot be worked out.
+///
+/// Matching on one needs a wildcard arm, because causes may be added.
 #[derive(Debug, Error)]
+#[non_exhaustive]
 pub enum ResolveError {
     #[error("--json and --text cannot be used together")]
     BothFormats,

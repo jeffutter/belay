@@ -153,7 +153,10 @@ impl Categorize for FlagError {
 }
 
 /// Why a flag's variable cannot be used.
+///
+/// Matching on one needs a wildcard arm, because causes may be added.
 #[derive(Debug, Error)]
+#[non_exhaustive]
 pub enum FlagCause {
     #[error("the value is not valid UTF-8")]
     NotUtf8,

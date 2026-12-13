@@ -30,7 +30,10 @@ pub struct Database {
 }
 
 /// Why a database could not be found, opened or written.
+///
+/// Matching on one needs a wildcard arm, because causes may be added.
 #[derive(Debug, thiserror::Error)]
+#[non_exhaustive]
 pub enum Error {
     #[error("cannot locate the database: set --db, {variable}, XDG_DATA_HOME or HOME")]
     Location { variable: String },

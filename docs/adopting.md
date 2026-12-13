@@ -123,7 +123,7 @@ Commands that wait run inside `run_async`, which ends the process on SIGINT. A s
 
 A command that writes files for the caller, such as `get --out`, uses `belay_cli::write_tree(dir, files)`. It checks every path and everything already on disk before it writes anything, never follows a symlink below `dir`, and replaces each file atomically. A refusal is `Category::Refused` and a failed write is `Category::Storage`. `TreeError` maps each to its `Category`, so wrap it in the tool's error type.
 
-`Category`, `Status`, `FormatReason`, `RoleReason` and `TextCause` are `#[non_exhaustive]`: a tool mostly builds them (through `Categorize`), and a `match` on one needs a wildcard arm so a new variant does not break the tool. `Format` and `ServerReport` are closed and can be matched exhaustively.
+`Category`, `Status`, `FormatReason`, `RoleReason` and `TextCause` are `#[non_exhaustive]`: a tool mostly builds them (through `Categorize`), and a `match` on one needs a wildcard arm so a new variant does not break the tool. The error types are `#[non_exhaustive]` too, because causes are added over time and a tool mostly receives them and maps them through `Categorize`: `PathError` and `ResolveError` in belay-core; `CliError`, `ContractError`, `FlagCause` and `TreeError` in belay-cli; and `Error` in belay-git, belay-sqlite, belay-discovery and belay-skill. Match on one with a wildcard arm. `Format`, `ServerReport`, `Role`, `RolesAllowed`, `Scope`, `SkillState`, `Source` and `ContractReply` are closed, each a fixed set that a tool can match exhaustively.
 
 ## 3. Keep the logic separate and record each command
 

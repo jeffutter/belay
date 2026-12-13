@@ -6,7 +6,10 @@ use std::path::{Path, PathBuf};
 use crate::{Categorize, Category, Env, ToolInfo};
 
 /// Why a config file or cache directory could not be located.
+///
+/// Matching on one needs a wildcard arm, because causes may be added.
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
+#[non_exhaustive]
 pub enum PathError {
     #[error("cannot locate the config file: set --config, {variable}, XDG_CONFIG_HOME or HOME")]
     Config { variable: String },

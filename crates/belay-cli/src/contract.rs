@@ -207,6 +207,8 @@ pub struct IndexEntry {
 /// A body, JSON or text, is written unchanged in both output formats, so it can
 /// be redirected into a file. An index is a JSON array of `{name, summary}` in the JSON
 /// format and one `name  summary` line each in the text format.
+///
+/// Closed: the reply is an index or a body, and `Render` matches both.
 #[derive(Debug, Clone, PartialEq, Eq, belay_core::Report)]
 #[report(done)]
 pub enum ContractReply {
@@ -247,7 +249,10 @@ impl Render for ContractReply {
 }
 
 /// A name that is not registered.
+///
+/// Matching on one needs a wildcard arm, because causes may be added.
 #[derive(Debug, Error, PartialEq, Eq)]
+#[non_exhaustive]
 pub enum ContractError {
     /// The message lists the valid names, so a caller can correct itself.
     #[error("unknown {kind} `{name}`; valid: {valid}")]

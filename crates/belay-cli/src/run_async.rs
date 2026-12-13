@@ -13,7 +13,10 @@ use tokio::runtime::Builder;
 use tokio::signal::unix::{SignalKind, signal};
 
 /// A failure of the work every command line tool does around its commands.
+///
+/// Matching on one needs a wildcard arm, because causes may be added.
 #[derive(Debug, Error)]
+#[non_exhaustive]
 pub enum CliError {
     #[error("cannot read the current directory")]
     Cwd(#[source] io::Error),

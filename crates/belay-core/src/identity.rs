@@ -19,6 +19,8 @@ pub struct ToolInfo {
 }
 
 /// Which side is acting.
+///
+/// Closed: the two sides are fixed by the contract.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Role {
