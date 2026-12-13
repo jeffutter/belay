@@ -535,7 +535,22 @@ fn schema_prints_the_shape_of_a_result_and_matches_the_real_output() {
         .iter()
         .map(|entry| entry["name"].as_str().unwrap())
         .collect();
-    assert_eq!(names, ["note", "notes"]);
+    assert_eq!(names, ["note", "notes", "note-types"]);
+}
+
+#[test]
+fn a_text_schema_is_written_unchanged_in_both_formats() {
+    let notes = Notes::new();
+    let declaration =
+        "export interface Note {\n  name: string;\n  body: string;\n  revision: number;\n}\n";
+    for args in [
+        &["schema", "note-types"][..],
+        &["--json", "schema", "note-types"][..],
+    ] {
+        let output = notes.run(args);
+        assert_status(&output, Status::Done);
+        assert_eq!(String::from_utf8(output.stdout).unwrap(), declaration);
+    }
 }
 
 #[test]

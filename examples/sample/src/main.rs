@@ -130,7 +130,7 @@ pub(crate) enum Command {
     /// Show how this call is set up.
     #[belay(reads, needs_dir)]
     Doctor,
-    /// Print the JSON schema of a result, or list the schemas.
+    /// Print the schema of a result or an input, or list the schemas.
     #[belay(local)]
     Schema {
         /// The schema to print; leave it out to list them.
@@ -307,6 +307,15 @@ fn main() -> ExitCode {
     }
 }
 
+/// A schema that is not JSON, written to `schema note-types` unchanged.
+const NOTE_TYPES: &str = "\
+export interface Note {
+  name: string;
+  body: string;
+  revision: number;
+}
+";
+
 /// The schemas and doc topics that `schema` and `docs` answer from. The schemas
 /// are derived from the types the commands print, so they cannot drift.
 fn contract() -> Contract {
@@ -322,6 +331,11 @@ fn contract() -> Contract {
             "notes",
             "The notes, as `list` prints them",
             schema(schemars::schema_for!(logic::Notes)),
+        )
+        .schema_text(
+            "note-types",
+            "TypeScript declarations of a note",
+            NOTE_TYPES,
         )
         .doc(
             "revisions",

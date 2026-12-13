@@ -7,6 +7,8 @@
 //! [`Contract::schema`] and [`Contract::docs`]. The skill reference lists those
 //! commands like any other, so an agent is told to read them.
 
+use std::borrow::Cow;
+
 use belay_core::{Categorize, Category, Render, Style};
 use serde::Serialize;
 use serde_json::Value;
@@ -22,13 +24,22 @@ struct Entry<T> {
 
 /// The named schemas and doc topics of a tool.
 ///
-/// A schema is a JSON value. belay does not derive it; the tool derives it from
-/// the types its commands parse and print (for example with `schemars`), so it
-/// cannot drift from them.
+/// A schema is a JSON value or text. belay does not derive it; the tool derives
+/// a JSON schema from the types its commands parse and print (for example with
+/// `schemars`), so it cannot drift from them. A schema that is not JSON, such
+/// as a TypeScript declaration file or a grammar, is registered as text and
+/// printed unchanged. Doc text may be built at run time.
 #[derive(Debug, Clone, Default)]
 pub struct Contract {
-    schemas: Vec<Entry<Value>>,
-    docs: Vec<Entry<&'static str>>,
+    schemas: Vec<Entry<SchemaBody>>,
+    docs: Vec<Entry<Cow<'static, str>>>,
+}
+
+/// What a schema is made of.
+#[derive(Debug, Clone)]
+enum SchemaBody {
+    Json(Value),
+    Text(Cow<'static, str>),
 }
 
 impl Contract {
@@ -44,12 +55,33 @@ impl Contract {
     /// When `name` is empty, has whitespace, or is registered already. These
     /// are mistakes of the tool, not of its caller.
     #[must_use]
-    pub fn schema(mut self, name: &str, summary: &str, schema: Value) -> Contract {
+    pub fn schema(self, name: &str, summary: &str, schema: Value) -> Contract {
+        self.push_schema(name, summary, SchemaBody::Json(schema))
+    }
+
+    /// Registers the schema `name` as text, such as a `.d.ts` file or a
+    /// grammar. `schema NAME` prints it unchanged in both output formats.
+    ///
+    /// # Panics
+    ///
+    /// As [`Contract::schema`] does; a text schema and a JSON schema cannot
+    /// share a name.
+    #[must_use]
+    pub fn schema_text(
+        self,
+        name: &str,
+        summary: &str,
+        text: impl Into<Cow<'static, str>>,
+    ) -> Contract {
+        self.push_schema(name, summary, SchemaBody::Text(text.into()))
+    }
+
+    fn push_schema(mut self, name: &str, summary: &str, body: SchemaBody) -> Contract {
         check_name("schema", name, self.schemas.iter().map(|e| e.name.as_str()));
         self.schemas.push(Entry {
             name: name.to_owned(),
             summary: summary.to_owned(),
-            body: schema,
+            body,
         });
         self
     }
@@ -60,7 +92,12 @@ impl Contract {
     ///
     /// As [`Contract::schema`] does.
     #[must_use]
-    pub fn doc(mut self, topic: &str, summary: &str, text: &'static str) -> Contract {
+    pub fn doc(
+        mut self,
+        topic: &str,
+        summary: &str,
+        text: impl Into<Cow<'static, str>>,
+    ) -> Contract {
         check_name(
             "doc topic",
             topic,
@@ -69,22 +106,25 @@ impl Contract {
         self.docs.push(Entry {
             name: topic.to_owned(),
             summary: summary.to_owned(),
-            body: text,
+            body: text.into(),
         });
         self
     }
 
-    /// The result of `schema [NAME]`: the schema as pretty JSON, or with no
-    /// name the index of schemas.
+    /// The result of `schema [NAME]`: a JSON schema as pretty JSON, a text
+    /// schema unchanged, or with no name the index of schemas.
     pub fn schema_reply(&self, name: Option<&str>) -> Result<ContractReply, ContractError> {
         match name {
             None => Ok(index(&self.schemas)),
             Some(name) => {
                 let entry = find("schema", &self.schemas, name)?;
-                let mut text = serde_json::to_string_pretty(&entry.body)
-                    .expect("a JSON value always serializes");
-                text.push('\n');
-                Ok(ContractReply::Body(text))
+                Ok(ContractReply::Body(match &entry.body {
+                    SchemaBody::Json(value) => with_newline(
+                        serde_json::to_string_pretty(value)
+                            .expect("a JSON value always serializes"),
+                    ),
+                    SchemaBody::Text(text) => with_newline(text.to_string()),
+                }))
             }
         }
     }
@@ -96,14 +136,18 @@ impl Contract {
             None => Ok(index(&self.docs)),
             Some(topic) => {
                 let entry = find("doc topic", &self.docs, topic)?;
-                let mut text = entry.body.to_owned();
-                if !text.ends_with('\n') {
-                    text.push('\n');
-                }
-                Ok(ContractReply::Body(text))
+                Ok(ContractReply::Body(with_newline(entry.body.to_string())))
             }
         }
     }
+}
+
+/// Ends `text` with a newline, adding one only when it is missing.
+fn with_newline(mut text: String) -> String {
+    if !text.ends_with('\n') {
+        text.push('\n');
+    }
+    text
 }
 
 fn check_name<'a>(kind: &str, name: &str, mut existing: impl Iterator<Item = &'a str>) {
@@ -160,8 +204,8 @@ pub struct IndexEntry {
 
 /// What `schema` and `docs` print.
 ///
-/// A body is written unchanged in both output formats, so it can be redirected
-/// into a file. An index is a JSON array of `{name, summary}` in the JSON
+/// A body, JSON or text, is written unchanged in both output formats, so it can
+/// be redirected into a file. An index is a JSON array of `{name, summary}` in the JSON
 /// format and one `name  summary` line each in the text format.
 #[derive(Debug, Clone, PartialEq, Eq, belay_core::Report)]
 #[report(done)]
@@ -233,6 +277,7 @@ mod tests {
         Contract::new()
             .schema("note", "A note", json!({"type": "object"}))
             .schema("list", "Many notes", json!({"type": "array"}))
+            .schema_text("scene", "Scene types", "declare const x: number;")
             .doc("names", "Note names", "Names are short.")
     }
 
@@ -241,11 +286,11 @@ mod tests {
         let reply = contract().schema_reply(None).unwrap();
         assert_eq!(
             reply.json().unwrap(),
-            r#"[{"name":"note","summary":"A note"},{"name":"list","summary":"Many notes"}]"#
+            r#"[{"name":"note","summary":"A note"},{"name":"list","summary":"Many notes"},{"name":"scene","summary":"Scene types"}]"#
         );
         assert_eq!(
             reply.text(&Style { color: false }),
-            "note  A note\nlist  Many notes"
+            "note   A note\nlist   Many notes\nscene  Scene types"
         );
         assert_eq!(reply.raw(), None);
     }
@@ -262,12 +307,34 @@ mod tests {
     }
 
     #[test]
+    fn a_text_schema_is_written_unchanged() {
+        let reply = contract().schema_reply(Some("scene")).unwrap();
+        assert_eq!(reply.raw(), Some("declare const x: number;\n".as_bytes()));
+    }
+
+    #[test]
+    fn a_doc_can_be_built_at_run_time() {
+        let text = format!("{} rules", 3);
+        let reply = Contract::new()
+            .doc("rules", "Rules", text)
+            .docs_reply(Some("rules"))
+            .unwrap();
+        assert_eq!(reply.raw(), Some("3 rules\n".as_bytes()));
+    }
+
+    #[test]
+    #[should_panic(expected = "registered twice")]
+    fn a_text_schema_cannot_reuse_a_json_name() {
+        let _ = contract().schema_text("note", "Again", "x");
+    }
+
+    #[test]
     fn an_unknown_name_is_a_usage_error_that_lists_the_valid_names() {
         let error = contract().schema_reply(Some("nope")).unwrap_err();
         assert_eq!(error.category(), Category::Usage);
         assert_eq!(
             error.to_string(),
-            "unknown schema `nope`; valid: note, list"
+            "unknown schema `nope`; valid: note, list, scene"
         );
         let error = contract().docs_reply(Some("nope")).unwrap_err();
         assert!(error.to_string().contains("valid: names"));
