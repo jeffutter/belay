@@ -187,13 +187,14 @@ struct Saved {
 }
 ```
 
-`Render` gives the JSON form and the text form. It also has `raw`, which defaults to `None`. Override it to return bytes that replace both formats. `Diagnostics` in `belay-core` is a ready result for a `doctor` command. A `doctor` that finds its setup broken pushes each problem, as one line of text, onto `Diagnostics::problems`. The result then ends as `Findings` with exit 1, and the problems show in the JSON `problems` array and as `problem:` lines in the text form. A part such as `database` that reports a problem does not count by itself; the tool decides. `problems` is a reserved key, so it cannot be a `tool_fields` key. A long-running command can report to a `Progress`.
+`Render` gives the JSON form and the text form. It also has `raw`, which defaults to `None`. Override it to return bytes that replace both formats. `Diagnostics` in `belay-core` is a ready result for a `doctor` command. A `doctor` that finds its setup broken pushes each problem, as one line of text, onto `Diagnostics::problems`. The result then ends as `Findings` with exit 1, and the problems show in the JSON `problems` array and as `problem:` lines in the text form. A part such as `database` that reports a problem does not count by itself; the tool decides. `config`, `cache` and `problems` are among the reserved keys, so they cannot be `tool_fields` keys. A long-running command can report to a `Progress`.
 
 A command with several result types returns a `Reply`. It holds any `Render` value (`Reply::new(result)`) and delegates to it. That saves the tool a wrapper of its own, since Rust doesn't let a tool write `Render` for `Box<dyn Render>`. `RawText` is a result of plain text written unchanged in both formats, with the status the command ends with: `RawText::line(text)`, `RawText::line_findings(text)` (exit 1), `RawText::done(bytes)`, `RawText::findings(bytes)`, and `RawText::empty()` for a command that doesn't print anything.
 
 ## 6. Add a server, database, variable and skill as needed
 
 * **Database:** describe the schema as a `belay_sqlite::Database` and resolve the path with `resolve_path`. Every write goes through `belay_sqlite::write`.
+* **Config file and cache directory:** `belay_core::config_path` and `belay_core::cache_dir` resolve them through `Env`, with the same rules as the database path (see "Config file and cache directory" in the contract). belay has no shared `--config`; pass your own flag's value to `config_path`, or `None`. Put the results in `Diagnostics::config` and `Diagnostics::cache`.
 * **A variable for one of your own flags:** `env_flag!` gives a flag of your own the same treatment the shared flags get. Declare the flag as an `Option`, with no `env` on it. In the adapter, `stated` answers with the command line when the flag was given, and reads `<PREFIX>_<NAME>` through `Env` when it was not. An empty variable counts as unset, and one the type refuses is a `usage` error that reports the variable. Keep the default on the code side of the call, where it stays next to the lookup.
 
   ```rust

@@ -14,6 +14,12 @@ pub struct Diagnostics {
     pub format: Option<FormatReport>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub database: Option<DatabaseReport>,
+    /// Where the config file is, from [`crate::config_path`].
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub config: Option<PathReport>,
+    /// Where the cache directory is, from [`crate::cache_dir`].
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub cache: Option<PathReport>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub scope: Option<ScopeReport>,
     /// `None` for a tool that has no server.
@@ -25,7 +31,7 @@ pub struct Diagnostics {
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub problems: Vec<String>,
     /// The tool's own facts, written beside the parts above. The keys `role`,
-    /// `format`, `database`, `scope`, `server` and `problems` are reserved for
+    /// `format`, `database`, `config`, `cache`, `scope`, `server` and `problems` are reserved for
     /// those parts.
     #[serde(flatten)]
     pub tool_fields: BTreeMap<String, serde_json::Value>,
@@ -54,6 +60,21 @@ pub struct DatabaseReport {
     /// The schema version the tool supports.
     pub supported: u32,
     pub problem: Option<String>,
+}
+
+/// A path the tool resolved. It is a string, with characters that are not
+/// UTF-8 replaced.
+#[derive(Debug, Clone, Serialize)]
+pub struct PathReport {
+    pub path: String,
+}
+
+impl PathReport {
+    pub fn new(path: &std::path::Path) -> Self {
+        Self {
+            path: path.to_string_lossy().into_owned(),
+        }
+    }
 }
 
 /// The part of the file system a call is scoped to.
@@ -115,6 +136,14 @@ impl Render for Diagnostics {
             format!("format: {name} ({reason})")
         });
         let database = self.database.as_ref().map(database_line);
+        let config = self
+            .config
+            .as_ref()
+            .map(|report| format!("config: {}", report.path));
+        let cache = self
+            .cache
+            .as_ref()
+            .map(|report| format!("cache: {}", report.path));
         let scope = self.scope.as_ref().map(scope_line);
         let server = self.server.as_ref().map(server_line);
         let tool_fields = self
@@ -125,7 +154,7 @@ impl Render for Diagnostics {
             .problems
             .iter()
             .map(|problem| format!("problem: {problem}"));
-        [role, format, database, scope, server]
+        [role, format, database, config, cache, scope, server]
             .into_iter()
             .flatten()
             .chain(tool_fields)

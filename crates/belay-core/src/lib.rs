@@ -6,13 +6,14 @@ mod error;
 mod exit;
 mod format;
 mod identity;
+mod paths;
 mod progress;
 mod render;
 mod report;
 mod spec;
 
 pub use diagnostics::{
-    DatabaseReport, Diagnostics, FormatReport, RoleReport, ScopeReport, ServerReport,
+    DatabaseReport, Diagnostics, FormatReport, PathReport, RoleReport, ScopeReport, ServerReport,
 };
 pub use error::{Categorize, Category, ErrorBody};
 pub use exit::{EXIT_TABLE, ExitRow};
@@ -20,6 +21,7 @@ pub use format::{Format, FormatReason, ResolveError, decide};
 pub use identity::{
     AGENT_MARKERS, Caller, Env, IdentityFlags, Role, RoleReason, ToolInfo, resolve,
 };
+pub use paths::{PathError, cache_dir, config_path, xdg_base};
 pub use progress::{NoProgress, Progress};
 pub use render::{RawText, Render, Reply, Style};
 pub use report::{Report, Status, Warning};

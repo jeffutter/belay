@@ -159,7 +159,30 @@ The database path is the first of:
 3. `$XDG_DATA_HOME/<name>/<name>.db`
 4. `$HOME/.local/share/<name>/<name>.db`
 
-An empty variable counts as unset, and `--db ''` is a `usage` error. If none of the four applies, the error is `storage`. A path from `--db` or a variable is used as given, and may hold bytes that are not UTF-8. A result that shows such a path replaces those bytes with U+FFFD, so the shown path cannot be passed back.
+An empty variable counts as unset, and `--db ''` is a `usage` error. If none of the four applies, the error is `storage`. A path from `--db` or a variable is used as given, and may hold bytes that are not UTF-8. A result that shows such a path replaces those bytes with U+FFFD, so the shown path cannot be passed back. A relative `XDG_DATA_HOME` or `HOME` is ignored, as the XDG Base Directory specification says, and the next source applies.
+
+## Config file and cache directory
+
+The config file path is the first of:
+
+1. `--config`, only in a tool that defines it
+2. `<PREFIX>_CONFIG`
+3. `$XDG_CONFIG_HOME/<name>/config.toml`
+4. `$HOME/.config/<name>/config.toml`
+
+The cache directory is the first of:
+
+1. `<PREFIX>_CACHE`
+2. `$XDG_CACHE_HOME/<name>`
+3. `$HOME/.cache/<name>`
+
+belay does not add a shared `--config` flag: it would reserve the name in every tool, so a tool that has its own `--config` passes it to `config_path`. The cache directory has no flag. These rules hold for both, and for the database:
+
+* An empty variable, and an empty flag value, count as unset.
+* A relative path in `XDG_CONFIG_HOME`, `XDG_CACHE_HOME`, `XDG_DATA_HOME` or `HOME` is ignored, and the next source applies. A path from a flag or a `<PREFIX>_` variable is used as given, relative or not, and may hold bytes that are not UTF-8.
+* If no source applies, the error is `storage`. The resolvers only compute a path; nothing is created or read.
+
+`Diagnostics` shows the two as `config` and `cache`, so those are reserved keys.
 
 ### Opening for writing
 

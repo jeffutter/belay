@@ -1,0 +1,68 @@
+//! Where a tool's config file and cache directory live. The database path has
+//! the same shape and is resolved by `belay-sqlite` with [`xdg_base`].
+
+use std::path::{Path, PathBuf};
+
+use crate::{Categorize, Category, Env, ToolInfo};
+
+/// Why a config file or cache directory could not be located.
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
+pub enum PathError {
+    #[error("cannot locate the config file: set --config, {variable}, XDG_CONFIG_HOME or HOME")]
+    Config { variable: String },
+    #[error("cannot locate the cache directory: set {variable}, XDG_CACHE_HOME or HOME")]
+    Cache { variable: String },
+}
+
+impl Categorize for PathError {
+    fn category(&self) -> Category {
+        Category::Storage
+    }
+}
+
+/// The base directory of an XDG kind: `$<xdg_var>` if it is set to an absolute
+/// path, else `$HOME/<home_suffix>` if `HOME` is set to an absolute path. An
+/// empty value counts as unset. A relative path is ignored, as the XDG Base
+/// Directory specification says, so the next source is tried. A tool adds its
+/// own name below the result.
+pub fn xdg_base(env: &Env, xdg_var: &str, home_suffix: &str) -> Option<PathBuf> {
+    let absolute = |name: &str| {
+        env.get_os(name)
+            .map(Path::new)
+            .filter(|path| path.is_absolute())
+    };
+    absolute(xdg_var)
+        .map(Path::to_owned)
+        .or_else(|| absolute("HOME").map(|home| home.join(home_suffix)))
+}
+
+/// The config file of `tool`: the first of `flag`, `<PREFIX>_CONFIG`,
+/// `$XDG_CONFIG_HOME/<name>/config.toml` and `$HOME/.config/<name>/config.toml`.
+/// An empty value counts as unset. A path from the flag or the variable is used
+/// as given; the XDG and `HOME` paths must be absolute. `flag` is the tool's own
+/// `--config` option, which belay does not define.
+pub fn config_path(tool: &ToolInfo, flag: Option<&Path>, env: &Env) -> Result<PathBuf, PathError> {
+    let variable = format!("{}_CONFIG", tool.env_prefix);
+    let stated = flag
+        .filter(|path| !path.as_os_str().is_empty())
+        .or_else(|| env.get_os(&variable).map(Path::new));
+    if let Some(path) = stated {
+        return Ok(path.to_owned());
+    }
+    xdg_base(env, "XDG_CONFIG_HOME", ".config")
+        .map(|base| base.join(tool.name).join("config.toml"))
+        .ok_or(PathError::Config { variable })
+}
+
+/// The cache directory of `tool`: the first of `<PREFIX>_CACHE`,
+/// `$XDG_CACHE_HOME/<name>` and `$HOME/.cache/<name>`. Empty and relative
+/// values follow the rules of [`config_path`]. There is no flag.
+pub fn cache_dir(tool: &ToolInfo, env: &Env) -> Result<PathBuf, PathError> {
+    let variable = format!("{}_CACHE", tool.env_prefix);
+    if let Some(path) = env.get_os(&variable) {
+        return Ok(PathBuf::from(path));
+    }
+    xdg_base(env, "XDG_CACHE_HOME", ".cache")
+        .map(|base| base.join(tool.name))
+        .ok_or(PathError::Cache { variable })
+}

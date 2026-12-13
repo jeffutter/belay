@@ -5,8 +5,9 @@ use std::{ffi::OsString, os::unix::ffi::OsStringExt};
 
 use belay_core::{
     AGENT_MARKERS, Caller, Categorize, Category, DatabaseReport, Diagnostics, EXIT_TABLE, Env,
-    Format, FormatReason, FormatReport, IdentityFlags, Render, Report, ResolveError, Role,
-    RoleReason, RoleReport, ScopeReport, ServerReport, Status, Style, ToolInfo, decide, resolve,
+    Format, FormatReason, FormatReport, IdentityFlags, PathReport, Render, Report, ResolveError,
+    Role, RoleReason, RoleReport, ScopeReport, ServerReport, Status, Style, ToolInfo, decide,
+    resolve,
 };
 use serde_json::json;
 
@@ -451,6 +452,12 @@ fn filled() -> Diagnostics {
             supported: 4,
             problem: Some("needs a migration".to_owned()),
         }),
+        config: Some(PathReport {
+            path: "/cfg/t/config.toml".to_owned(),
+        }),
+        cache: Some(PathReport {
+            path: "/cache/t".to_owned(),
+        }),
         scope: Some(ScopeReport {
             kind: "worktree",
             root: Some("/src/t".to_owned()),
@@ -487,6 +494,8 @@ fn filled_diagnostics_serialize_with_tool_fields_at_the_top_level() {
                 "supported": 4,
                 "problem": "needs a migration"
             },
+            "config": {"path": "/cfg/t/config.toml"},
+            "cache": {"path": "/cache/t"},
             "scope": {"kind": "worktree", "root": "/src/t", "worktree": "/src/t-fix"},
             "server": {
                 "state": "running",
@@ -509,6 +518,8 @@ fn filled_diagnostics_render_one_line_per_part_then_per_tool_field() {
             "role: agent (marker AI_AGENT)",
             "format: json (not_terminal)",
             "database: /data/t/t.db (schema 3 of 4, needs a migration)",
+            "config: /cfg/t/config.toml",
+            "cache: /cache/t",
             "scope: worktree /src/t-fix of /src/t",
             "server: running at 127.0.0.1:80, version unknown, pid 42",
             r#"extra: {"count":2,"items":[1,2]}"#,

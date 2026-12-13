@@ -100,7 +100,8 @@ impl From<rusqlite::Error> for Error {
 
 /// The database path of `tool`: the first of `flag`, `<PREFIX>_DB`,
 /// `$XDG_DATA_HOME/<name>/<name>.db` and
-/// `$HOME/.local/share/<name>/<name>.db`. An empty value counts as unset.
+/// `$HOME/.local/share/<name>/<name>.db`. An empty value counts as unset, and a
+/// relative `XDG_DATA_HOME` or `HOME` is ignored.
 pub fn resolve_path(tool: &ToolInfo, flag: Option<&Path>, env: &Env) -> Result<PathBuf, Error> {
     let variable = format!("{}_DB", tool.env_prefix);
     let stated = flag
@@ -109,11 +110,7 @@ pub fn resolve_path(tool: &ToolInfo, flag: Option<&Path>, env: &Env) -> Result<P
     if let Some(path) = stated {
         return Ok(path.to_owned());
     }
-    let data_home = env.get_os("XDG_DATA_HOME").map(PathBuf::from).or_else(|| {
-        env.get_os("HOME")
-            .map(|home| Path::new(home).join(".local/share"))
-    });
-    match data_home {
+    match belay_core::xdg_base(env, "XDG_DATA_HOME", ".local/share") {
         Some(base) => Ok(base.join(tool.name).join(format!("{}.db", tool.name))),
         None => Err(Error::Location { variable }),
     }

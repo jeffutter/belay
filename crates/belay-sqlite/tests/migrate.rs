@@ -123,8 +123,8 @@ fn the_database_path_comes_from_the_first_source_that_is_set() {
         Path::new("/home/u/.local/share/tool/tool.db")
     );
     assert_eq!(
-        resolved(None, &[("XDG_DATA_HOME", "data")]),
-        Path::new("data/tool/tool.db")
+        resolved(None, &[("XDG_DATA_HOME", "data"), ("HOME", "/home/u")]),
+        Path::new("/home/u/.local/share/tool/tool.db")
     );
 
     let error = resolve_path(&TOOL, None, &Env::default()).unwrap_err();

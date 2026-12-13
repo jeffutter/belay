@@ -14,8 +14,8 @@ use belay_cli::{
     args_from_process, env_from_process, run_async, text_name,
 };
 use belay_core::{
-    Categorize, Category, Diagnostics, FormatReport, NoProgress, Render, RoleReport, Specs, Style,
-    ToolInfo,
+    Categorize, Category, Diagnostics, FormatReport, NoProgress, PathReport, Render, RoleReport,
+    Specs, Style, ToolInfo,
 };
 use belay_discovery::{Claim, ServerStatus};
 use belay_skill::Skill;
@@ -179,6 +179,8 @@ enum MainError {
     #[error(transparent)]
     Db(#[from] belay_sqlite::Error),
     #[error(transparent)]
+    Path(#[from] belay_core::PathError),
+    #[error(transparent)]
     Git(#[from] belay_git::Error),
     #[error(transparent)]
     Discovery(#[from] belay_discovery::Error),
@@ -201,6 +203,7 @@ impl Categorize for MainError {
             Self::Cli(error) => error.category(),
             Self::Text(error) => error.category(),
             Self::Db(error) => error.category(),
+            Self::Path(error) => error.category(),
             Self::Git(error) => error.category(),
             Self::Discovery(error) => error.category(),
             Self::Skill(error) => error.category(),
@@ -382,6 +385,12 @@ fn doctor(cli: &Cli) -> Result<Diagnostics, MainError> {
         }),
         format: Some(FormatReport { format, reason }),
         database: Some(logic::DB.report(&ctx.db)),
+        config: Some(PathReport::new(&belay_core::config_path(
+            &TOOL,
+            None,
+            cli.env(),
+        )?)),
+        cache: Some(PathReport::new(&belay_core::cache_dir(&TOOL, cli.env())?)),
         scope: Some(belay_git::detect(&ctx.cwd)?.report()),
         server: Some(belay_discovery::report::<Address>(&ctx.db, |app| {
             app.address.clone()
