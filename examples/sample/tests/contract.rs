@@ -466,3 +466,71 @@ fn a_missing_git_is_unavailable_in_both_formats() {
     let stderr = String::from_utf8_lossy(&text.stderr);
     assert!(stderr.starts_with("error: cannot run git in "), "{stderr}");
 }
+
+#[test]
+fn schema_prints_the_shape_of_a_result_and_matches_the_real_output() {
+    let notes = Notes::new();
+    let put = notes.ok(&["put", "a", "one", "--base", "0"]);
+
+    let output = notes.run(&["schema", "note"]);
+    assert_status(&output, Status::Done);
+    let schema: Value = serde_json::from_slice(&output.stdout).unwrap();
+    let properties = schema["properties"].as_object().unwrap();
+    for field in put.as_object().unwrap().keys() {
+        assert!(
+            properties.contains_key(field),
+            "{field} is not in the schema"
+        );
+    }
+
+    let index = notes.run(&["--json", "schema"]);
+    let index: Value = serde_json::from_slice(&index.stdout).unwrap();
+    let names: Vec<_> = index
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|entry| entry["name"].as_str().unwrap())
+        .collect();
+    assert_eq!(names, ["note", "notes"]);
+}
+
+#[test]
+fn an_unknown_schema_is_a_usage_error_that_lists_the_valid_names() {
+    let notes = Notes::new();
+    let output = notes.run(&["schema", "nope"]);
+
+    assert_error(&output, Category::Usage);
+    assert_eq!(output.status.code(), Some(2));
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    assert!(
+        stderr.contains("valid: note, notes") || stdout.contains("valid: note, notes"),
+        "{stderr}{stdout}"
+    );
+}
+
+#[test]
+fn docs_prints_the_prose_of_a_topic() {
+    let notes = Notes::new();
+    let output = notes.run(&["docs", "revisions"]);
+    assert_status(&output, Status::Done);
+    assert_eq!(
+        String::from_utf8(output.stdout).unwrap(),
+        include_str!("../skill/revisions.md")
+    );
+
+    let index = notes.run(&["--text", "docs"]);
+    assert!(String::from_utf8_lossy(&index.stdout).contains("revisions"));
+
+    let unknown = notes.run(&["docs", "nope"]);
+    assert_error(&unknown, Category::Usage);
+}
+
+#[test]
+fn the_skill_mentions_schema_and_docs() {
+    let notes = Notes::new();
+    let output = notes.run(&["--role", "agent", "skill"]);
+    let skill = String::from_utf8(output.stdout).unwrap();
+    assert!(skill.contains("### `sample schema"), "{skill}");
+    assert!(skill.contains("### `sample docs"), "{skill}");
+}

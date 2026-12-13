@@ -10,7 +10,7 @@ use std::process::ExitCode;
 use std::time::Duration;
 
 use belay_cli::{
-    Cli, CliError, Completions, Input, MIB, Parsed, PositionalText, Shell, TextError,
+    Cli, CliError, Completions, Contract, Input, MIB, Parsed, PositionalText, Shell, TextError,
     args_from_process, env_from_process, run_async, text_name,
 };
 use belay_core::{
@@ -130,6 +130,18 @@ pub(crate) enum Command {
     /// Show how this call is set up.
     #[belay(reads, needs_dir)]
     Doctor,
+    /// Print the JSON schema of a result, or list the schemas.
+    #[belay(local)]
+    Schema {
+        /// The schema to print; leave it out to list them.
+        name: Option<String>,
+    },
+    /// Print a longer explanation, or list the topics.
+    #[belay(local)]
+    Docs {
+        /// The topic to print; leave it out to list them.
+        topic: Option<String>,
+    },
 }
 
 /// Where the server can be reached: its fields in discovery, and the result of
@@ -186,6 +198,8 @@ enum MainError {
     Discovery(#[from] belay_discovery::Error),
     #[error(transparent)]
     Skill(#[from] belay_skill::Error),
+    #[error(transparent)]
+    Contract(#[from] belay_cli::ContractError),
     #[error("no sample server is running for {}", db.display())]
     NoServer { db: PathBuf },
     /// The runtime, listener or signal setup of `serve`.
@@ -207,6 +221,7 @@ impl Categorize for MainError {
             Self::Git(error) => error.category(),
             Self::Discovery(error) => error.category(),
             Self::Skill(error) => error.category(),
+            Self::Contract(error) => error.category(),
             Self::NoServer { .. } => Category::NotFound,
             Self::Server(_) => Category::Storage,
             Self::Flag(error) => error.category(),
@@ -277,7 +292,40 @@ fn main() -> ExitCode {
             let result = doctor(&cli);
             cli.finish(result)
         }
+        Command::Schema { name } => cli.finish(
+            contract()
+                .schema_reply(name.as_deref())
+                .map_err(MainError::from),
+        ),
+        Command::Docs { topic } => cli.finish(
+            contract()
+                .docs_reply(topic.as_deref())
+                .map_err(MainError::from),
+        ),
     }
+}
+
+/// The schemas and doc topics that `schema` and `docs` answer from. The schemas
+/// are derived from the types the commands print, so they cannot drift.
+fn contract() -> Contract {
+    let schema =
+        |value: schemars::Schema| serde_json::to_value(value).expect("a schema serializes to JSON");
+    Contract::new()
+        .schema(
+            "note",
+            "A note, as `put` prints it",
+            schema(schemars::schema_for!(logic::Note)),
+        )
+        .schema(
+            "notes",
+            "The notes, as `list` prints them",
+            schema(schemars::schema_for!(logic::Notes)),
+        )
+        .doc(
+            "revisions",
+            "How --base and revisions decide a write",
+            include_str!("../skill/revisions.md"),
+        )
 }
 
 /// The database of this call. Only a command that uses it asks, so the others

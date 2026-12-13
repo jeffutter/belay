@@ -271,3 +271,7 @@ Known limits:
 ## Completions
 
 A tool prints its shell completions with `completions <shell>`, where `<shell>` is `bash`, `zsh`, `fish`, `elvish` or `powershell`. It is a `local` command that is `hidden_from_skill`. The script is written to standard output unchanged in both formats, so it can be redirected into a file or passed to `source`. It completes the tool's own commands and flags and needs no database or directory. An unknown shell is a parse error, exit 2.
+
+## Schemas and docs
+
+A tool whose contracts are too large or too precise for its skill (the shape of an input file, the JSON a command prints, the rules of an authoring format) offers `schema [NAME]` and `docs [TOPIC]`. They are ordinary `local` commands that are not `hidden_from_skill`, so the generated skill reference lists them and an agent reads them instead of guessing. With a name, `schema` prints that schema as JSON and `docs` prints that topic's prose; either is written unchanged in both formats, so it can be redirected into a file. With no name, each prints an index: in the JSON format an array of `{name, summary}`, in the text format one `name  summary` line each. A name that is not registered is a usage error, exit 2, whose message lists the valid names. They need no database or directory.

@@ -9,8 +9,11 @@
 //!
 //! A server uses [`shutdown_signal`] instead of `run_async`. A command that
 //! writes files for the caller, as `get --out` does, uses [`write_tree`].
+//! A tool whose contracts are too large for its skill registers them in a
+//! [`Contract`] and answers `schema` and `docs` from it.
 
 mod completions;
+mod contract;
 mod flag;
 mod global;
 mod logging;
@@ -24,6 +27,7 @@ mod usage;
 
 pub use clap_complete::Shell;
 pub use completions::Completions;
+pub use contract::{Contract, ContractError, ContractReply, IndexEntry};
 pub use flag::{EnvFlag, FlagCause, FlagError, stated, variable};
 pub use global::{GlobalFlags, Globals, SharedArgs};
 pub use parse::{Cli, Parsed, args_from_process, env_from_process};

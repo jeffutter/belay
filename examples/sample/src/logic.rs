@@ -9,6 +9,7 @@ use belay_core::{
 };
 use belay_sqlite::rusqlite::{self, Connection, OptionalExtension, Row, params};
 use belay_sqlite::{Database, write};
+use schemars::JsonSchema;
 use serde::Serialize;
 use thiserror::Error;
 
@@ -38,7 +39,7 @@ pub struct Ctx {
     pub db: PathBuf,
 }
 
-#[derive(Debug, Serialize, belay_core::Report)]
+#[derive(Debug, Serialize, JsonSchema, belay_core::Report)]
 #[report(done)]
 pub struct Note {
     pub name: String,
@@ -78,7 +79,7 @@ impl Render for Note {
     }
 }
 
-#[derive(Debug, Serialize, belay_core::Report)]
+#[derive(Debug, Serialize, JsonSchema, belay_core::Report)]
 #[report(done)]
 pub struct Notes {
     pub notes: Vec<Note>,
