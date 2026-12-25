@@ -11,6 +11,9 @@ serde.workspace = true
 serde_json.workspace = true
 thiserror.workspace = true
 
+[dev-dependencies]
+tempfile.workspace = true
+
 # The release settings live in the root `release.toml`, one for every crate.
 # This one is here instead of there because `cargo-release` runs a hook once per
 # package with the package directory as its working directory: on the workspace it

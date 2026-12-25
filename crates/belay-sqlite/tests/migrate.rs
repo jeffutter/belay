@@ -2,9 +2,13 @@ use std::{
     env,
     ffi::{OsStr, OsString},
     fs,
-    os::unix::ffi::OsStrExt,
+    os::unix::{
+        ffi::OsStrExt,
+        fs::{PermissionsExt, symlink},
+    },
     path::{Path, PathBuf},
     process::{Command, Stdio},
+    sync::Barrier,
     thread,
     time::{Duration, Instant},
 };
@@ -305,7 +309,7 @@ fn assert_upgrade_refused(migrations: &'static [&'static str], rows: &str, broke
         message,
         format!(
             "{broken} rows in {file} break a foreign key, so it was not upgraded. List them \
-             with: sqlite3 {file} 'PRAGMA foreign_key_check'. Back the file up, delete or \
+             with: sqlite3 '{file}' 'PRAGMA foreign_key_check'. Back the file up, delete or \
              correct those rows, and run the command again.\n{rows}"
         )
     );
@@ -326,7 +330,7 @@ fn a_violation_already_present_stops_the_upgrade() {
 }
 
 #[test]
-fn a_violation_made_by_a_step_stops_the_upgrade() {
+fn a_violation_made_by_a_step_blames_the_step_and_not_the_rows() {
     static BREAKING: [&str; 5] = [
         REVIEW[0],
         REVIEW[1],
@@ -334,8 +338,45 @@ fn a_violation_made_by_a_step_stops_the_upgrade() {
         REVIEW[3],
         "DELETE FROM revisions",
     ];
+    let (_dir, path) = scratch();
+    let old = database(&REVIEW[..3]).open(&path).unwrap();
+    old.execute_batch(REVIEW_ROWS).unwrap();
+    drop(old);
+
     // With foreign keys off the delete leaves the three child rows behind.
-    assert_upgrade_refused(&BREAKING, REVIEW_ROWS, 3);
+    let error = database(&BREAKING).open(&path).unwrap_err();
+
+    assert_eq!(error.category(), Category::Storage);
+    let message = error.to_string();
+    assert!(matches!(error, Error::Migration(_)), "{error:?}");
+    assert!(
+        message.starts_with(
+            "migration failed: the upgrade would leave 3 rows that break a foreign key"
+        ),
+        "{message}"
+    );
+    assert!(!message.contains("sqlite3"), "{message}");
+    let conn = database(&REVIEW[..3]).open_read_only(&path).unwrap();
+    assert_eq!(version(&conn), 3);
+    assert_eq!(count(&conn, "revisions"), 1);
+}
+
+#[test]
+fn the_suggested_command_quotes_the_path() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("my friend's notes.db");
+    let old = database(&REVIEW[..3]).open(&path).unwrap();
+    old.execute_batch("PRAGMA foreign_keys = OFF").unwrap();
+    old.execute_batch(ORPHAN_COMMENT).unwrap();
+    drop(old);
+
+    let message = database(&REVIEW).open(&path).unwrap_err().to_string();
+
+    let quoted = format!("'{}/my friend'\\''s notes.db'", dir.path().display());
+    assert!(
+        message.contains(&format!("sqlite3 {quoted} 'PRAGMA foreign_key_check'")),
+        "{message}"
+    );
 }
 
 #[test]
@@ -351,10 +392,232 @@ fn a_failing_step_rolls_back_the_whole_upgrade() {
 
     let error = database.open(&path).unwrap_err();
 
-    assert!(matches!(error, Error::Sqlite(_)), "{error:?}");
+    assert!(matches!(error, Error::Migration(_)), "{error:?}");
+    assert_eq!(error.category(), Category::Storage);
+    let message = error.to_string();
+    assert!(
+        message.starts_with("migration failed: step 2 of 2: no such table: nowhere"),
+        "{message}"
+    );
     let conn = Connection::open(&path).unwrap();
     assert_eq!(version(&conn), 0);
     assert_eq!(schema(&conn), []);
+}
+
+#[test]
+fn a_step_that_ends_the_transaction_fails_and_keeps_nothing() {
+    const FIRST: &str = "CREATE TABLE a(x UNIQUE)";
+    const CASES: [&[&str]; 6] = [
+        &[FIRST, "ROLLBACK"],
+        &[FIRST, "COMMIT"],
+        &[FIRST, "CREATE TABLE b(x); END"],
+        &[FIRST, "COMMIT; BEGIN"],
+        // Fails later: what the step committed would already be kept.
+        &[FIRST, "COMMIT; BEGIN; INSERT INTO nowhere VALUES (1)"],
+        &[
+            FIRST,
+            "INSERT INTO a VALUES (1); INSERT OR ROLLBACK INTO a VALUES (1)",
+        ],
+    ];
+    for steps in CASES {
+        let (_dir, path) = scratch();
+        for _ in 0..2 {
+            let error = database(steps).open(&path).unwrap_err();
+
+            assert!(matches!(error, Error::Migration(_)), "{steps:?}: {error:?}");
+            let message = error.to_string();
+            assert!(
+                message.starts_with("migration failed: step 2 of 2: "),
+                "{steps:?}: {message}"
+            );
+            let conn = Connection::open(&path).unwrap();
+            assert_eq!(version(&conn), 0, "{steps:?}");
+            assert_eq!(schema(&conn), [], "{steps:?}");
+        }
+    }
+}
+
+#[test]
+fn a_step_may_use_savepoints() {
+    let (_dir, path) = scratch();
+    let database = database(&["SAVEPOINT s; CREATE TABLE a(x); ROLLBACK TO s; RELEASE s;
+         SAVEPOINT s; CREATE TABLE b(x); RELEASE s"]);
+
+    let mut conn = database.open(&path).unwrap();
+
+    assert_eq!(version(&conn), 1);
+    assert_eq!(count(&conn, "b"), 0);
+    write(&mut conn, |tx| {
+        tx.execute("INSERT INTO b VALUES (1)", [])
+            .map(drop)
+            .map_err(Error::from)
+    })
+    .unwrap();
+}
+
+#[test]
+fn links_to_a_database_share_its_lock() {
+    let (dir, path) = scratch();
+    let link = dir.path().join("link.db");
+    let chain = dir.path().join("chain.db");
+    symlink("tool.db", &link).unwrap();
+    symlink(&link, &chain).unwrap();
+
+    // The target does not exist yet.
+    drop(database(&["CREATE TABLE a(x)"]).open(&chain).unwrap());
+
+    assert!(path.exists());
+    assert!(dir.path().join("tool.db.migrate.lock").exists());
+    assert!(!dir.path().join("link.db.migrate.lock").exists());
+    assert!(!dir.path().join("chain.db.migrate.lock").exists());
+}
+
+#[test]
+fn a_link_into_a_missing_directory_creates_it() {
+    let (dir, path) = scratch();
+    symlink("data/real.db", &path).unwrap();
+
+    drop(database(&["CREATE TABLE a(x)"]).open(&path).unwrap());
+
+    assert!(dir.path().join("data/real.db").is_file());
+}
+
+#[test]
+fn switching_a_current_database_to_wal_takes_the_lock() {
+    let (dir, path) = scratch();
+    let database = database(&["CREATE TABLE a(x)"]);
+    let conn = database.open(&path).unwrap();
+    let copy = dir.path().join("copy.db");
+    conn.execute("VACUUM INTO ?1", [copy.to_str().unwrap()])
+        .unwrap();
+
+    drop(database.open(&copy).unwrap());
+
+    assert!(dir.path().join("copy.db.migrate.lock").exists());
+}
+
+/// A database that is current and not in WAL mode, as `VACUUM INTO` leaves a
+/// copy.
+fn current_copy(dir: &Path, database: &Database) -> PathBuf {
+    let conn = database.open(&dir.join("tool.db")).unwrap();
+    let copy = dir.join("copy.db");
+    conn.execute("VACUUM INTO ?1", [copy.to_str().unwrap()])
+        .unwrap();
+    copy
+}
+
+/// An open that cannot switch gives up after the 5 seconds it waits for a
+/// locked database. The bound leaves a loaded machine some room.
+const SWITCH_BOUND: Duration = Duration::from_secs(9);
+
+#[test]
+fn opens_of_a_database_that_cannot_switch_to_wal_do_not_queue_behind_each_other() {
+    let (dir, _) = scratch();
+    let database = database(&["CREATE TABLE a(x)"]);
+    let copy = current_copy(dir.path(), &database);
+    let reader = Connection::open(&copy).unwrap();
+    reader
+        .execute_batch("BEGIN; SELECT count(*) FROM a")
+        .unwrap();
+
+    let start = Barrier::new(4);
+    thread::scope(|scope| {
+        let opens: Vec<_> = (0..4)
+            .map(|_| {
+                scope.spawn(|| {
+                    start.wait();
+                    let started = Instant::now();
+                    (database.open(&copy), started.elapsed())
+                })
+            })
+            .collect();
+        for open in opens {
+            let (result, elapsed) = open.join().unwrap();
+            let error = result.unwrap_err();
+            assert_eq!(error.category(), Category::Busy, "{error:?}");
+            assert!(elapsed < SWITCH_BOUND, "{elapsed:?}: {error}");
+        }
+    });
+}
+
+#[test]
+fn an_open_of_a_current_database_does_not_wait_out_an_upgrade_for_the_lock() {
+    let (dir, _) = scratch();
+    let database = database(&["CREATE TABLE a(x)"]);
+    let copy = current_copy(dir.path(), &database);
+    let path = dir.path().join("copy.db.migrate.lock");
+    let held = fs::File::create(&path).unwrap();
+    held.lock().unwrap();
+
+    let started = Instant::now();
+    let error = database.open(&copy).unwrap_err();
+    let elapsed = started.elapsed();
+
+    assert_eq!(error.category(), Category::Busy, "{error:?}");
+    assert!(elapsed < SWITCH_BOUND, "{elapsed:?}: {error}");
+    assert_eq!(
+        error.to_string(),
+        format!(
+            "{} stayed locked: another process is upgrading the database or switching it to \
+             WAL mode",
+            path.display()
+        )
+    );
+}
+
+#[test]
+fn switching_to_wal_waits_for_a_writer_that_does_not_take_the_lock() {
+    let (dir, _) = scratch();
+    let database = database(&["CREATE TABLE a(x)"]);
+    let copy = current_copy(dir.path(), &database);
+    let writer = Connection::open(&copy).unwrap();
+    writer.execute_batch("BEGIN IMMEDIATE").unwrap();
+
+    thread::scope(|scope| {
+        let open = scope.spawn(|| database.open(&copy));
+        // Long enough for an open that does not wait to have failed.
+        thread::sleep(Duration::from_millis(500));
+        writer.execute_batch("COMMIT").unwrap();
+        let conn = open.join().unwrap().unwrap();
+        let mode: String = conn
+            .query_row("PRAGMA journal_mode", [], |row| row.get(0))
+            .unwrap();
+        assert_eq!(mode, "wal");
+    });
+}
+
+#[test]
+fn a_current_database_in_wal_mode_is_opened_without_the_lock() {
+    let (dir, path) = scratch();
+    let database = database(&["CREATE TABLE a(x)"]);
+    drop(database.open(&path).unwrap());
+    let lock = dir.path().join("tool.db.migrate.lock");
+    fs::remove_file(&lock).unwrap();
+
+    drop(database.open(&path).unwrap());
+
+    assert!(!lock.exists());
+}
+
+#[test]
+fn connections_can_switch_one_database_to_wal_together() {
+    let (dir, path) = scratch();
+    let database = database(&["CREATE TABLE a(x)"]);
+    let conn = database.open(&path).unwrap();
+    for round in 0..40 {
+        let copy = dir.path().join(format!("copy{round}.db"));
+        conn.execute("VACUUM INTO ?1", [copy.to_str().unwrap()])
+            .unwrap();
+        let start = Barrier::new(8);
+        thread::scope(|scope| {
+            for _ in 0..8 {
+                scope.spawn(|| {
+                    start.wait();
+                    database.open(&copy).unwrap();
+                });
+            }
+        });
+    }
 }
 
 // Two processes upgrading at once.
@@ -439,6 +702,58 @@ fn two_concurrent_upgrades_run_the_step_once() {
     let conn = Connection::open(&path).unwrap();
     assert_eq!(count(&conn, "once"), 1);
     assert_eq!(version(&conn), 1);
+}
+
+const KILLED_DB: &str = "BELAY_SQLITE_KILLED_DB";
+const KILLED_READY: &str = "BELAY_SQLITE_KILLED_READY";
+
+static INTERRUPTED: [&str; 1] = ["CREATE TABLE once(x); INSERT INTO once VALUES (stall())"];
+
+/// An upgrade that stops halfway, to be killed there.
+#[test]
+#[ignore = "run by a_killed_upgrade_releases_the_lock_and_leaves_nothing"]
+fn stalling_helper() {
+    let (Some(database), Some(_)) = (env::var_os(KILLED_DB), env::var_os(KILLED_READY)) else {
+        return;
+    };
+    let stalling = Database {
+        migrations: &INTERRUPTED,
+        setup: |conn| {
+            conn.create_scalar_function("stall", 0, FunctionFlags::SQLITE_UTF8, |_| {
+                fs::write(env::var_os(KILLED_READY).unwrap(), []).unwrap();
+                thread::sleep(RACE_DEADLINE);
+                Ok(0)
+            })
+        },
+    };
+    stalling.open(Path::new(&database)).unwrap();
+}
+
+#[test]
+fn a_killed_upgrade_releases_the_lock_and_leaves_nothing() {
+    let (dir, path) = scratch();
+    let ready = dir.path().join("ready");
+    let mut child = Command::new(env::current_exe().unwrap())
+        .args(["--exact", "stalling_helper", "--ignored"])
+        .env(KILLED_DB, &path)
+        .env(KILLED_READY, &ready)
+        .stdout(Stdio::null())
+        .spawn()
+        .unwrap();
+    wait_for(&ready);
+    child.kill().unwrap();
+    child.wait().unwrap();
+
+    let database = Database {
+        migrations: &INTERRUPTED,
+        setup: |conn| {
+            conn.create_scalar_function("stall", 0, FunctionFlags::SQLITE_UTF8, |_| Ok(1))
+        },
+    };
+    let conn = database.open(&path).unwrap();
+
+    assert_eq!(version(&conn), 1);
+    assert_eq!(integer(&conn, "SELECT x FROM once"), 1);
 }
 
 // Writing.
@@ -543,6 +858,33 @@ fn read_only_opening_refuses_a_newer_database() {
         ),
         "{error:?}"
     );
+}
+
+#[test]
+fn an_unwritable_directory_is_named_when_a_read_only_open_needs_it() {
+    let (dir, path) = scratch();
+    let database = database(&["CREATE TABLE a(x)"]);
+    // Closed cleanly, so the -wal and -shm files are gone.
+    drop(database.open(&path).unwrap());
+    fs::set_permissions(dir.path(), fs::Permissions::from_mode(0o500)).unwrap();
+    // Root writes anywhere, and then there is nothing to test.
+    let writable = fs::write(dir.path().join("probe"), []).is_ok();
+
+    let opened = database.open_read_only(&path);
+    let report = database.report(&path);
+
+    fs::set_permissions(dir.path(), fs::Permissions::from_mode(0o700)).unwrap();
+    if writable {
+        return;
+    }
+    let error = opened.unwrap_err();
+    assert!(
+        matches!(error, Error::ReadOnlyDirectory { .. }),
+        "{error:?}"
+    );
+    assert_eq!(error.category(), Category::Storage);
+    let problem = report.problem.unwrap();
+    assert!(problem.contains("must be writable"), "{problem}");
 }
 
 #[test]

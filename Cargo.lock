@@ -87,6 +87,7 @@ dependencies = [
  "belay-macros",
  "serde",
  "serde_json",
+ "tempfile",
  "thiserror",
 ]
 
@@ -146,7 +147,6 @@ version = "0.2.0"
 dependencies = [
  "belay-core",
  "rusqlite",
- "rusqlite_migration",
  "tempfile",
  "thiserror",
 ]
@@ -477,12 +477,6 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "32a66949e030da00e8c7d4434b251670a91556f4144941d37452769c25d58a53"
 
 [[package]]
-name = "log"
-version = "0.4.35"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "5d15f86d12da44cd8d4ec3c73984537eb7f4cadcb9776a575a0a8a05ca11005c"
-
-[[package]]
 name = "matchers"
 version = "0.2.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -610,16 +604,6 @@ dependencies = [
  "libsqlite3-sys",
  "smallvec",
  "sqlite-wasm-rs",
-]
-
-[[package]]
-name = "rusqlite_migration"
-version = "2.9.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "7ebdcf690caa87fbe286387def857714dd5582121df5bc1e985cbc8bba3bbb7b"
-dependencies = [
- "log",
- "rusqlite",
 ]
 
 [[package]]

@@ -1,7 +1,10 @@
 //! Where a tool's config file and cache directory live. The database path has
 //! the same shape and is resolved by `belay-sqlite` with [`xdg_base`].
 
-use std::path::{Path, PathBuf};
+use std::{
+    fs,
+    path::{Path, PathBuf},
+};
 
 use crate::{Categorize, Category, Env, ToolInfo};
 
@@ -68,4 +71,37 @@ pub fn cache_dir(tool: &ToolInfo, env: &Env) -> Result<PathBuf, PathError> {
     xdg_base(env, "XDG_CACHE_HOME", ".cache")
         .map(|base| base.join(tool.name))
         .ok_or(PathError::Cache { variable })
+}
+
+/// The most links [`follow_links`] follows, the limit Linux puts on a lookup.
+const MAX_LINKS: usize = 40;
+
+/// The file that `path` names, following `path` while it is itself a symbolic
+/// link, so that every link to one file gives the same answer.
+///
+/// Use it for any name derived from a database path, such as a lock or a
+/// socket beside the database: SQLite follows a link to the database file, so
+/// a name built from the link would differ between two processes that share the
+/// database.
+///
+/// Only links at the end of the path are resolved. A path that is not a link
+/// comes back as given: relative stays relative, and a linked directory above
+/// the file stays, because a name beside the file is in the same directory
+/// either way. Nothing needs to exist, so the answer for a database is the
+/// same before and after it, or a directory above it, is created. Links that
+/// form a loop give `path` as given, and opening it then fails.
+///
+/// Hard links are not covered; SQLite does not support them either.
+pub fn follow_links(path: &Path) -> PathBuf {
+    let mut current = path.to_owned();
+    for _ in 0..MAX_LINKS {
+        // Fails for anything that is not a link, a missing file included.
+        let Ok(target) = fs::read_link(&current) else {
+            return current;
+        };
+        // A relative target starts at the link's directory, and an absolute one
+        // replaces it.
+        current = current.parent().unwrap_or(Path::new("")).join(target);
+    }
+    path.to_owned()
 }

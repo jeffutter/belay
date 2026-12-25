@@ -202,7 +202,7 @@ A command with several result types returns a `Reply`. It holds any `Render` val
 
 ## 6. Add a server, database, variable and skill as needed
 
-* **Database:** describe the schema as a `belay_sqlite::Database` and resolve the path with `resolve_path`. Every write goes through `belay_sqlite::write`.
+* **Database:** describe the schema as a `belay_sqlite::Database` and resolve the path with `resolve_path`. Every write goes through `belay_sqlite::write`. A database records only how many migration steps it has had, so never edit, remove or reorder a step that has shipped; add a new one. A step must not contain `BEGIN`, `COMMIT`, `END` or `ROLLBACK`, because the library runs all the steps in one transaction.
 * **Config file and cache directory:** `belay_core::config_path` and `belay_core::cache_dir` resolve them through `Env`, with the same rules as the database path (see "Config file and cache directory" in the contract). belay has no shared `--config`; pass your own flag's value to `config_path`, or `None`. Put the results in `Diagnostics::config` and `Diagnostics::cache`.
 * **A variable for one of your own flags:** `env_flag!` gives a flag of your own the same treatment the shared flags get. Declare the flag as an `Option`, with no `env` on it. In the adapter, `stated` answers with the command line when the flag was given, and reads `<PREFIX>_<NAME>` through `Env` when it was not. An empty variable counts as unset, and one the type refuses is a `usage` error that reports the variable. Keep the default on the code side of the call, where it stays next to the lookup.
 

@@ -198,14 +198,15 @@ belay does not add a shared `--config` flag: it would reserve the name in every 
 
 * The directory and the database are created if needed.
 * A database with a schema newer than the program supports is refused with a `storage` error before anything is written.
-* The connection waits 5 seconds for a locked database, then fails with `busy`. It uses WAL mode and enforces foreign keys.
-* An upgrade holds an exclusive lock on `<db>.migrate.lock`. Another process waits up to 30 seconds for it, then fails with `busy`. The lock file stays after the upgrade.
-* The steps that have not run yet execute in one transaction. Foreign keys are checked after the last step. If a step fails or a row breaks a foreign key, nothing is upgraded. For foreign keys the error gives the number of rows, lists up to the first 10 and says how to see them all.
+* The connection waits 5 seconds for a locked database, then fails with `busy`. It uses WAL mode and enforces foreign keys. Where SQLite cannot use WAL, such as through a VFS without shared memory, the open still succeeds in the old journal mode: readers and writers then block each other.
+* A symlink to the database file is followed, so every path to one database shares its lock. Hard links to a database are not supported.
+* An upgrade, and the switch of a database that is not yet in WAL mode, holds an exclusive lock on `<db>.migrate.lock`, `<db>` being the file after links. Another process waits up to 30 seconds for it, then fails with `busy`. The lock file stays afterwards. A database that is current and in WAL mode is opened without the lock.
+* The steps that have not run yet execute in one transaction. Foreign keys are checked after the last step. If a step fails or a row breaks a foreign key, nothing is upgraded. A failing step is named by its number in the error. For rows that already break a foreign key, the error gives their number, lists up to the first 10 and says how to see them all. When only the upgrade would break rows, the error says that a migration step is at fault.
 * A write runs in a transaction that takes the write lock before its first statement.
 
 ### Opening for reading
 
-A read-only open doesn't change the database. It won't create a missing one or migrate an existing one. Older schemas open as they are, and newer ones are refused. SQLite may still create the `-wal` and `-shm` files beside it. A tool's diagnostics use read-only access and report a database as missing, behind or newer than supported.
+A read-only open doesn't change the database. It won't create a missing one or migrate an existing one. Older schemas open as they are, and newer ones are refused. SQLite may still create the `-wal` and `-shm` files beside it, so the directory of the database must be writable unless another connection has made them already; otherwise the error is `storage` and says so. A tool's diagnostics use read-only access and report a database as missing, behind or newer than supported.
 
 ## Git scope
 

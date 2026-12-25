@@ -28,8 +28,7 @@ heck = "0.5"
 insta = "1"
 proc-macro2 = "1"
 quote = "1"
-rusqlite = { version = "0.43", features = ["bundled", "functions", "blob"] }
-rusqlite_migration = "2.9"
+rusqlite = { version = "0.43", features = ["bundled", "functions", "blob", "hooks"] }
 rustix = "1"
 rustix-openpty = "0.2"
 serde = { version = "1", features = ["derive"] }

@@ -27,7 +27,7 @@ pub use format::{Format, FormatReason, ResolveError, decide};
 pub use identity::{
     AGENT_MARKERS, Caller, Env, IdentityFlags, Role, RoleReason, ToolInfo, resolve,
 };
-pub use paths::{PathError, cache_dir, config_path, xdg_base};
+pub use paths::{PathError, cache_dir, config_path, follow_links, xdg_base};
 pub use progress::{NoProgress, Progress};
 pub use render::{RawText, Render, Reply, Style};
 pub use report::{Report, Status, Warning};
