@@ -351,7 +351,7 @@ The release workflow runs `nix build` and `nix flake check`, then builds with `c
 
 ## 10. Test the binary
 
-`check_binary` runs the built tool and checks what every tool shares. It covers the parse error message and the choice between text and JSON. It also prints the skill and checks it back.
+`check_binary` runs the built tool and checks what every tool shares. It covers the parse error message and the choice between text and JSON. It also prints the skill, requires its header to name the tool, and checks it back.
 
 ```rust
 use std::path::Path;
@@ -371,7 +371,8 @@ fn the_binary_meets_the_shared_contract() {
     check_binary(Binary {
         path: Path::new(env!("CARGO_BIN_EXE_mytool")),
         tool: &TOOL,
-        // Succeeds on an empty database and prints a result.
+        // Succeeds on an empty database and prints a result, whose text form
+        // is not also valid JSON, as a bare count is.
         ok: &["greet", "you"],
         // Does not parse.
         bad: &["--nope"],
@@ -381,7 +382,7 @@ fn the_binary_meets_the_shared_contract() {
 
 It needs the tool to have `skill [--check <PATH>]`, and it needs pseudo-terminals.
 
-`run_in_terminals` gives a command of your own the same terminals. It takes a `std::process::Command`, a `Terminals` saying which streams are pseudo-terminals, and a timeout, and returns the exit status and both output streams. A stream that isn't a terminal is a pipe, and standard input that isn't one is closed. It never writes to an input terminal, so a command that reads one waits for the timeout. A terminal stream reports each newline without the carriage return the terminal adds to it.
+`run_in_terminals` gives a command of your own the same terminals. It takes a `std::process::Command`, a `Terminals` saying which streams are pseudo-terminals, and a timeout, and returns the exit status and both output streams. A stream that isn't a terminal is a pipe, and standard input that isn't one is `/dev/null`. A terminal is 24 rows by 80 columns. It never writes to an input terminal, so a command that reads one waits for the timeout; what a command writes to it is discarded. At the timeout it kills the command and the processes it started. The command runs in a session of its own, so it cannot reach your terminal through `/dev/tty`, and Ctrl-C there does not reach it. A terminal stream reports each newline without the carriage return the terminal adds to it. The result converts into a `std::process::Output`, which `assert_error` and `assert_status` take.
 
 ```rust
 use std::{path::Path, process::Command, time::Duration};
@@ -415,7 +416,7 @@ It cannot set up your tool's data, so write these tests yourself, with `assert_e
 
 Also call `belay_skill::testing::assert_prose_parses` on the skill. It fails when a command in its prose no longer parses. It reads fenced and indented blocks and is not a shell: its documentation says what it leaves unchecked.
 
-Isolate every run from the caller's environment: tests run inside an agent session see the agent markers, and a machine's locale or git variables change what a tool writes or discovers. `isolated_command` builds a `Command` that removes them, so `check_binary` and your own checks start from the same place. It takes the binary, the `ToolInfo`, the directory to run in, and any further variables to remove. Pass `&[]` unless you know of one:
+Isolate every run from the caller's environment: tests run inside an agent session see the agent markers, a machine's locale or git settings change what a tool writes or discovers, and its XDG variables name the real config and cache. `isolated_command` builds a `Command` that removes these and puts `HOME`, the XDG base directories and the database inside the directory you give it, so `check_binary` and your own checks start from the same place. It takes the binary, the `ToolInfo`, the directory to run in, and any further variables to remove. Pass `&[]` unless you know of one:
 
 ```rust
 use std::{path::Path, process::Stdio};

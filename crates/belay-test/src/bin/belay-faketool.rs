@@ -163,7 +163,11 @@ fn run(broken: &str, arguments: &Arguments, env: &Env) -> Result<u8, Failure> {
             Ok(Status::Done.exit())
         }
         ([Some("skill")], None) => {
-            emit(SKILL)?;
+            match broken {
+                "skill-empty" => {}
+                "skill-header" => emit("A tool for tests.\n")?,
+                _ => emit(SKILL)?,
+            }
             Ok(Status::Done.exit())
         }
         ([Some("skill")], Some(path)) => {
@@ -171,7 +175,14 @@ fn run(broken: &str, arguments: &Arguments, env: &Env) -> Result<u8, Failure> {
                 let message = format!("cannot read {}: {error}", path.display());
                 (Category::Storage, message)
             })?;
-            let current = installed == SKILL.as_bytes();
+            // An empty or headerless skill is current when it is what was
+            // printed, so only a look at the printed text can fail it.
+            let expected: &[u8] = match broken {
+                "skill-empty" => b"",
+                "skill-header" => b"A tool for tests.\n",
+                _ => SKILL.as_bytes(),
+            };
+            let current = installed == expected;
             let state = if current { "current" } else { "different" };
             print(json!({ "state": state }), state)?;
             let accepted = match broken {
@@ -197,7 +208,14 @@ fn require_isolation(env: &Env) -> Result<(), Failure> {
     let fail = |message: String| (Category::Failure, message);
     let directory = env::current_dir()
         .map_err(|error| fail(format!("cannot read the working directory: {error}")))?;
-    for name in ["HOME", "XDG_DATA_HOME", "FAKETOOL_DB"] {
+    for name in [
+        "HOME",
+        "XDG_CONFIG_HOME",
+        "XDG_CACHE_HOME",
+        "XDG_DATA_HOME",
+        "XDG_STATE_HOME",
+        "FAKETOOL_DB",
+    ] {
         let inside = env
             .get_os(name)
             .is_some_and(|path| Path::new(path).starts_with(&directory));
@@ -205,7 +223,15 @@ fn require_isolation(env: &Env) -> Result<(), Failure> {
             return Err(fail(format!("{name} is not inside the working directory")));
         }
     }
-    for name in ["FAKETOOL_ROLE", "CLAUDE_CODE_SESSION_ID", "NO_COLOR"] {
+    for name in [
+        "FAKETOOL_ROLE",
+        "CLAUDE_CODE_SESSION_ID",
+        "NO_COLOR",
+        "GIT_DIR",
+        "GIT_INDEX_FILE",
+        "XDG_RUNTIME_DIR",
+        "XDG_CONFIG_DIRS",
+    ] {
         if env.get_os(name).is_some() {
             return Err(fail(format!("{name} is set")));
         }

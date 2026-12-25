@@ -3,17 +3,21 @@
 use std::{
     fs::File,
     io::{self, Read},
-    os::fd::OwnedFd,
-    process::{Child, Command, ExitStatus, Stdio},
+    os::{fd::OwnedFd, unix::process::CommandExt},
+    process::{Child, Command, ExitStatus, Output, Stdio},
     time::{Duration, Instant},
 };
 
 use rustix::event::{PollFd, PollFlags, Timespec, poll};
 use rustix::fs::{OFlags, fcntl_getfl, fcntl_setfl};
-use rustix_openpty::openpty;
+use rustix::process::{Pid, Signal, kill_process_group, setsid};
+use rustix_openpty::{openpty, rustix::termios::Winsize};
 
 /// Which streams of the child are terminals. An output stream that isn't one is
-/// a pipe. Standard input that isn't one is closed.
+/// a pipe. Standard input that isn't one is `/dev/null`, so reading it gives the
+/// end at once.
+///
+/// A terminal is 24 rows by 80 columns.
 #[derive(Debug, Clone, Copy, Default)]
 pub struct Terminals {
     pub stdin: bool,
@@ -27,6 +31,20 @@ pub struct Captured {
     pub status: ExitStatus,
     pub stdout: Vec<u8>,
     pub stderr: Vec<u8>,
+}
+
+/// So that [`assert_error`](crate::assert_error) and
+/// [`assert_status`](crate::assert_status) take what was captured. They expect
+/// a JSON error, which a command writes to a terminal stream only when something
+/// asks for that format, such as `--json` or an agent marker.
+impl From<Captured> for Output {
+    fn from(captured: Captured) -> Self {
+        Self {
+            status: captured.status,
+            stdout: captured.stdout,
+            stderr: captured.stderr,
+        }
+    }
 }
 
 /// One output stream, read without blocking.
@@ -81,6 +99,15 @@ impl Stream {
     }
 }
 
+/// The size of each terminal. A new one has none, which a program may take for
+/// a window too narrow to draw in.
+const WINDOW: Winsize = Winsize {
+    ws_row: 24,
+    ws_col: 80,
+    ws_xpixel: 0,
+    ws_ypixel: 0,
+};
+
 /// A new terminal: the stream that reads it and the handle to give the child.
 ///
 /// # Panics
@@ -88,7 +115,7 @@ impl Stream {
 /// When no pseudo-terminal can be opened. A pipe in its place would make every
 /// terminal check meaningless.
 fn terminal() -> io::Result<(Stream, Stdio)> {
-    let pty = openpty(None, None)
+    let pty = openpty(None, Some(&WINDOW))
         .unwrap_or_else(|error| panic!("cannot open a pseudo-terminal: {error}"));
     let child_side = Stdio::from(pty.user.try_clone()?);
     Ok((Stream::new(pty.controller, Some(pty.user))?, child_side))
@@ -96,11 +123,26 @@ fn terminal() -> io::Result<(Stream, Stdio)> {
 
 /// Runs `command` with a pseudo-terminal on each stream `terminals` asks for,
 /// until it exits and everything it wrote has been read. A child that takes
-/// longer than `timeout` is killed, and the error has the kind
-/// [`io::ErrorKind::TimedOut`].
+/// longer than `timeout` is killed, together with the processes of its group,
+/// and the error has the kind [`io::ErrorKind::TimedOut`].
+///
+/// The child leads a session of its own, which starts without a controlling
+/// terminal:
+///
+/// * It cannot reach the terminal that runs the tests. Opening `/dev/tty` fails,
+///   also when a stream of the child is a pseudo-terminal. A program that opens
+///   such a pseudo-terminal by its name, as bash does for one on standard input,
+///   makes it the controlling terminal, and `/dev/tty` is then that one.
+/// * Ctrl-C at that terminal does not reach it. A child that is still running
+///   when the tests are interrupted stays until it ends by itself.
+/// * The timeout kills the child's process group only. A process that moved to
+///   another group, as each job of a shell with job control does, or to another
+///   session, as a daemon does, is left running.
 ///
 /// Nothing is written to an input terminal, so a command that reads one waits
-/// for `timeout`. What a terminal stream holds has each carriage return removed,
+/// for `timeout`. What the command writes to its input terminal, as through
+/// `>&0`, is read and discarded: [`Captured`] holds standard output and standard
+/// error only. What a terminal stream holds has each carriage return removed,
 /// which the terminal itself adds to every newline.
 ///
 /// # Panics
@@ -120,7 +162,6 @@ pub fn run_in_terminals(
         command.stdin(Stdio::null());
         None
     };
-    let _input = input;
     let stdout = if terminals.stdout {
         let (stream, child_side) = terminal()?;
         command.stdout(child_side);
@@ -138,20 +179,38 @@ pub fn run_in_terminals(
         None
     };
 
+    // A group to kill as a whole. A group alone would be a background job of
+    // the caller's terminal, and reading that terminal would stop the child
+    // until the timeout; a new session has no terminal to read.
+    // SAFETY: between fork and exec the closure only makes one system call,
+    // which allocates nothing and takes no lock.
+    unsafe {
+        command.pre_exec(|| {
+            // Fails only for a child that already leads a process group, as the
+            // caller can ask of `command`. That group is then the one killed.
+            let _ = setsid();
+            Ok(())
+        });
+    }
     let mut child = command.spawn()?;
-    let outcome = collect(&mut child, stdout, stderr, timeout);
+    let outcome = collect(&mut child, input, stdout, stderr, timeout);
     if outcome.is_err() {
-        // Both fail only when the child is already gone.
+        // The group is the child's own, named by its process ID, which no
+        // other process gets while the group has a member. Each call fails only
+        // when there is nothing left to kill.
+        let _ = kill_process_group(Pid::from_child(&child), Signal::KILL);
         let _ = child.kill();
         let _ = child.wait();
     }
     outcome
 }
 
-/// Reads both streams while polling the child, so that a full buffer never
-/// blocks it. `stdout` and `stderr` are `None` for the pipes of `child`.
+/// Reads both output streams and the input terminal while polling the child, so
+/// that a full buffer never blocks it. `input` is `None` when standard input is
+/// not a terminal. `stdout` and `stderr` are `None` for the pipes of `child`.
 fn collect(
     child: &mut Child,
+    mut input: Option<Stream>,
     stdout: Option<Stream>,
     stderr: Option<Stream>,
     timeout: Duration,
@@ -169,7 +228,9 @@ fn collect(
         None => pipe(child.stderr.take().map(OwnedFd::from))?,
     };
 
-    let deadline = Instant::now() + timeout;
+    // `None` for a timeout past what the clock can count, such as
+    // `Duration::MAX`: there is no limit then.
+    let deadline = Instant::now().checked_add(timeout);
     let mut buffer = vec![0; 64 * 1024];
     loop {
         // Asked before reading: only a child that had already exited cannot
@@ -177,6 +238,11 @@ fn collect(
         let exited = child.try_wait()?;
         let read_stdout = stdout.read_some(&mut buffer)?;
         let read_stderr = stderr.read_some(&mut buffer)?;
+        let mut read_input = false;
+        if let Some(input) = &mut input {
+            read_input = input.read_some(&mut buffer)?;
+            input.bytes.clear();
+        }
         if !read_stdout && !read_stderr {
             if let Some(status) = exited {
                 return Ok(Captured {
@@ -185,9 +251,12 @@ fn collect(
                     stderr: stderr.into_bytes(),
                 });
             }
-            wait_readable(&[&stdout, &stderr])?;
+            if !read_input {
+                let streams = [Some(&stdout), Some(&stderr), input.as_ref()];
+                wait_readable(&streams.into_iter().flatten().collect::<Vec<_>>())?;
+            }
         }
-        if Instant::now() >= deadline {
+        if deadline.is_some_and(|deadline| Instant::now() >= deadline) {
             return Err(io::Error::new(
                 io::ErrorKind::TimedOut,
                 format!("the command did not finish within {timeout:?}"),
@@ -262,8 +331,8 @@ mod tests {
 
     #[test]
     fn an_input_terminal_keeps_a_reader_until_the_timeout() {
-        // Standard input is closed unless it is a terminal, so `cat` there reads
-        // the end at once. Nothing is ever written to the terminal.
+        // Standard input is `/dev/null` unless it is a terminal, so `cat` there
+        // reads the end at once. Nothing is ever written to the terminal.
         for stdin in [false, true] {
             let terminals = Terminals {
                 stdin,
@@ -324,5 +393,91 @@ mod tests {
                 assert!(started.elapsed() < Duration::from_secs(4), "{script}");
             }
         }
+    }
+
+    /// A terminal holds a few kilobytes, so a child that writes to the one on
+    /// its standard input blocks unless that is read too.
+    #[test]
+    fn output_to_the_input_terminal_is_drained_and_left_out() {
+        let terminals = Terminals {
+            stdin: true,
+            ..Terminals::default()
+        };
+        let captured = shell("head -c 200000 /dev/zero >&0; printf done", terminals);
+        assert!(captured.status.success());
+        assert_eq!(captured.stdout, b"done");
+        assert_eq!(captured.stderr, b"");
+    }
+
+    #[test]
+    fn a_timeout_ends_what_the_child_started() {
+        let directory = tempfile::tempdir().unwrap();
+        let fifo = directory.path().join("alive");
+        assert!(
+            Command::new("mkfifo")
+                .arg(&fifo)
+                .status()
+                .unwrap()
+                .success()
+        );
+        // Reading a FIFO ends once every process that writes to it has ended.
+        // A zombie holds no descriptor, so this needs no look at processes.
+        let (sender, ended) = std::sync::mpsc::channel();
+        let reader = fifo.clone();
+        std::thread::spawn(move || sender.send(std::fs::read(reader)));
+
+        let mut command = Command::new("sh");
+        command
+            .args(["-c", "exec 3> \"$1\"; sleep 60 & wait", "sh"])
+            .arg(&fifo);
+        let error =
+            run_in_terminals(command, Terminals::default(), Duration::from_secs(1)).unwrap_err();
+
+        assert_eq!(error.kind(), io::ErrorKind::TimedOut);
+        let written = ended.recv_timeout(LIMIT).expect("a grandchild is alive");
+        assert_eq!(written.unwrap(), b"");
+    }
+
+    /// Otherwise a command that opens `/dev/tty` would reach the terminal of
+    /// whoever started the test. `dd` opens nothing else, so it gets no
+    /// terminal of its own. This can only fail when the tests are run from a
+    /// terminal.
+    #[test]
+    fn the_child_has_no_controlling_terminal() {
+        for terminals in every_choice() {
+            let mut command = Command::new("dd");
+            command.args(["if=/dev/tty", "of=/dev/null", "count=0"]);
+            let captured = run_in_terminals(command, terminals, LIMIT).unwrap();
+            assert!(!captured.status.success(), "{terminals:?}");
+        }
+    }
+
+    #[test]
+    fn a_timeout_too_long_to_count_is_no_limit() {
+        let mut command = Command::new("sh");
+        command.args(["-c", "exit 0"]);
+        let captured = run_in_terminals(command, Terminals::default(), Duration::MAX).unwrap();
+        assert!(captured.status.success());
+    }
+
+    #[test]
+    fn a_terminal_has_the_size_of_a_usual_window() {
+        let terminals = Terminals {
+            stdin: true,
+            stdout: true,
+            stderr: true,
+        };
+        let script = "stty size <&0; stty size <&1; stty size <&2";
+        let captured = shell(script, terminals);
+        assert_eq!(captured.stdout, b"24 80\n24 80\n24 80\n");
+    }
+
+    #[test]
+    fn what_was_captured_is_an_output() {
+        let captured = shell("printf out; printf err >&2; exit 3", Terminals::default());
+        let output = std::process::Output::from(captured);
+        assert_eq!(output.status.code(), Some(3));
+        assert_eq!(output.stdout, b"out");
+        assert_eq!(output.stderr, b"err");
     }
 }

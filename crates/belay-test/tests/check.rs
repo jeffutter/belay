@@ -73,6 +73,8 @@ fn each_broken_tool_fails_its_check() {
         ("role-format-agent", "role-format"),
         ("skill-stale", "skill-stale"),
         ("skill-current", "skill-current"),
+        ("skill-empty", "skill-current"),
+        ("skill-header", "skill-current"),
     ];
     for (variant, name) in variants {
         let message = check_broken(variant, &TOOL)
@@ -120,6 +122,13 @@ fn check_binary_ignores_the_environment_of_the_test() {
         ("FAKETOOL_DB", "/nonexistent/x.db"),
         ("CLAUDE_CODE_SESSION_ID", "outer"),
         ("NO_COLOR", "1"),
+        ("XDG_CONFIG_HOME", "/nonexistent/config"),
+        ("XDG_CACHE_HOME", "/nonexistent/cache"),
+        ("XDG_STATE_HOME", "/nonexistent/state"),
+        ("XDG_RUNTIME_DIR", "/nonexistent/runtime"),
+        ("XDG_CONFIG_DIRS", "/nonexistent/configs"),
+        ("GIT_DIR", "/nonexistent/git"),
+        ("GIT_INDEX_FILE", "/nonexistent/index"),
     ]);
     let output = command.output().unwrap();
     let stdout = String::from_utf8_lossy(&output.stdout);

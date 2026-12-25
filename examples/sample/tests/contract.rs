@@ -50,8 +50,6 @@ impl Notes {
             isolated_command(Path::new(SAMPLE), &sample::TOOL, self.directory.path(), &[]);
         command
             .args(args)
-            // Git would otherwise read this machine's configuration.
-            .env("GIT_CONFIG_GLOBAL", "/dev/null")
             .stdin(Stdio::null())
             .stdout(Stdio::piped())
             .stderr(Stdio::piped());

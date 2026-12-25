@@ -32,6 +32,10 @@ pub struct Binary<'a> {
     pub tool: &'a ToolInfo,
     /// Arguments that succeed on an empty database and print a result, such as
     /// `["list"]`.
+    ///
+    /// The result in the text format must not read as one JSON value, since that
+    /// is how the two formats are told apart. A bare number such as a count of
+    /// `0`, `true`, or a quoted string does; choose a command that prints more.
     pub ok: &'a [&'a str],
     /// Arguments that are a parse error.
     pub bad: &'a [&'a str],
@@ -58,33 +62,45 @@ const MARKER: (&str, &str) = (AGENT_MARKERS[0], "1");
 
 const TIMEOUT: Duration = Duration::from_secs(10);
 
-/// The directories of a run that stand for `HOME` and `XDG_DATA_HOME`.
+/// The directories of a run that stand for `HOME` and the XDG base
+/// directories.
 const HOME: &str = "home";
+const CONFIG_HOME: &str = "config";
+const CACHE_HOME: &str = "cache";
 const DATA_HOME: &str = "data";
+const STATE_HOME: &str = "state";
 
 /// The variables of the caller that no run may see, beyond the tool's own,
-/// [`AGENT_MARKERS`], `CLAUDE_CODE_SESSION_ID` and `NO_COLOR`.
+/// every `GIT_*` variable, [`AGENT_MARKERS`], `CLAUDE_CODE_SESSION_ID` and
+/// `NO_COLOR`.
 ///
-/// `TERM` and the locale decide which glyphs and escapes a program writes, so a
-/// run must not inherit them from the terminal that started the test. The git
-/// variables name a repository, which is what a tool with `belay-git` looks for.
-const SCRUBBED: [&str; 6] = [
+/// The terminal libraries read these to decide on colour, escapes and glyphs,
+/// so a run must not inherit them from the terminal or the machine that
+/// started the test.
+const SCRUBBED: [&str; 11] = [
     "TERM",
+    "COLORTERM",
+    "CLICOLOR",
+    "CLICOLOR_FORCE",
+    "CI",
     "LANG",
     "LC_ALL",
     "LC_CTYPE",
-    "GIT_DIR",
-    "GIT_WORK_TREE",
+    // These have no directory of the run to point at.
+    "XDG_RUNTIME_DIR",
+    "XDG_CONFIG_DIRS",
+    "XDG_DATA_DIRS",
 ];
 
 /// Runs the built tool and checks the behavior that every tool shares: how it
 /// reports a parse error, how it chooses between text and JSON, and how it
 /// generates and checks its skill file.
 ///
-/// Every run starts in its own empty temporary directory, which also holds
-/// `HOME`, `XDG_DATA_HOME` and the database named by `<PREFIX>_DB`, and sees
+/// Every run starts in its own temporary directory, which also holds `HOME`,
+/// the XDG base directories and the database named by `<PREFIX>_DB`, and sees
 /// none of the caller's settings, as [`isolated_command`] describes. The tool
-/// must have the command `skill [--check <PATH>]`.
+/// must have the command `skill [--check <PATH>]`, and `skill` must print a
+/// file whose header, between two `---` lines, names the tool.
 ///
 /// The format checks give the stream under test a pseudo-terminal: on a pipe
 /// the format is JSON whatever the tool looks at.
@@ -180,6 +196,17 @@ impl Checker<'_> {
 
         let run = self.run("skill-current", PIPES, &["skill"], &[]);
         run.require_exit(0);
+        run.require_result();
+        let header = format!("name: {}", self.tool.name);
+        let printed = String::from_utf8_lossy(&run.captured.stdout);
+        let mut lines = printed.lines();
+        run.require(
+            lines.next() == Some("---")
+                && lines
+                    .take_while(|&line| line != "---")
+                    .any(|line| line == header),
+            &format!("the skill must start with a header that holds \"{header}\""),
+        );
         let current = files.path().join("current.md");
         write("skill-current", &current, &run.captured.stdout);
         let current = utf8("skill-current", &current);
@@ -205,7 +232,7 @@ impl Checker<'_> {
             .unwrap_or_else(|error| panic!("{check}: cannot resolve a directory: {error}"));
         let inherited = std::env::vars_os().map(|(name, _)| name);
         let mut command = isolated_from(&self.path, self.tool, &root, inherited, &[]);
-        for name in [HOME, DATA_HOME] {
+        for name in [HOME, CONFIG_HOME, CACHE_HOME, DATA_HOME, STATE_HOME] {
             fs::create_dir(root.join(name)).unwrap_or_else(|error| {
                 panic!("{check}: cannot create a directory for a run: {error}")
             });
@@ -226,10 +253,23 @@ impl Checker<'_> {
 
 /// A command for the tool at `path` that runs in `directory` and sees none of
 /// the caller's settings, so that the machine and the session that start a test
-/// cannot change what it checks. It removes the tool's own variables
-/// `<PREFIX>_*`, [`AGENT_MARKERS`], `CLAUDE_CODE_SESSION_ID`, `NO_COLOR`,
-/// `TERM`, `LANG`, `LC_ALL`, `LC_CTYPE`, `GIT_DIR` and `GIT_WORK_TREE`, sets `HOME`, `XDG_DATA_HOME` and `<PREFIX>_DB` inside
-/// `directory`, and starts there.
+/// cannot change what it checks.
+///
+/// It removes the tool's own variables `<PREFIX>_*`, every `GIT_*` variable,
+/// [`AGENT_MARKERS`], `CLAUDE_CODE_SESSION_ID`, `NO_COLOR`, `CLICOLOR`,
+/// `CLICOLOR_FORCE`, `COLORTERM`, `TERM`, `CI`, `LANG`, `LC_ALL`, `LC_CTYPE`,
+/// `XDG_RUNTIME_DIR`, `XDG_CONFIG_DIRS` and `XDG_DATA_DIRS`. It sets `HOME`,
+/// `XDG_CONFIG_HOME`, `XDG_CACHE_HOME`, `XDG_DATA_HOME`, `XDG_STATE_HOME` and
+/// `<PREFIX>_DB` inside `directory`, and starts there. A
+/// relative `directory`, and a relative `path` that contains a `/`, are
+/// resolved against the current directory, not the one of the run. None of the
+/// directories is created: a tool creates what it writes to, and a test creates
+/// what the tool only reads.
+///
+/// A tool that runs git, through `belay-git` or itself, therefore reads no
+/// repository or setting that the caller's variables name, and no user
+/// configuration. `GIT_CONFIG_NOSYSTEM=1` turns off the system configuration
+/// too.
 ///
 /// `scrub` names further variables to remove, such as one whose value the tool
 /// reads and that differs between machines. What they share with the list above
@@ -253,10 +293,21 @@ fn isolated_from(
     inherited: impl IntoIterator<Item = OsString>,
     scrub: &[&str],
 ) -> Command {
+    // Absolute, because the run starts in it and the variables below name paths
+    // under it. An empty or unresolvable one is left for the spawn to report.
+    let directory = &path::absolute(directory).unwrap_or_else(|_| directory.to_owned());
+    // The same for a relative path to the program. A bare name is looked up in
+    // `PATH`, so it stays as it is.
+    let path = if path.as_os_str().as_encoded_bytes().contains(&b'/') {
+        path::absolute(path).unwrap_or_else(|_| path.to_owned())
+    } else {
+        path.to_owned()
+    };
     let prefix = format!("{}_", tool.env_prefix);
     let mut command = Command::new(path);
     for name in inherited {
-        if name.as_encoded_bytes().starts_with(prefix.as_bytes()) {
+        let bytes = name.as_encoded_bytes();
+        if bytes.starts_with(prefix.as_bytes()) || bytes.starts_with(b"GIT_") {
             command.env_remove(name);
         }
     }
@@ -270,7 +321,11 @@ fn isolated_from(
     }
     command
         .env("HOME", directory.join(HOME))
+        .env("XDG_CONFIG_HOME", directory.join(CONFIG_HOME))
+        .env("XDG_CACHE_HOME", directory.join(CACHE_HOME))
         .env("XDG_DATA_HOME", directory.join(DATA_HOME))
+        .env("XDG_STATE_HOME", directory.join(STATE_HOME))
+        .env("GIT_CONFIG_NOSYSTEM", "1")
         .env(
             format!("{prefix}DB"),
             directory.join(format!("{}.db", tool.name)),
@@ -366,7 +421,10 @@ fn json(bytes: &[u8]) -> Option<Value> {
 
 #[cfg(test)]
 mod tests {
-    use std::{collections::HashMap, ffi::OsStr};
+    use std::{
+        collections::{BTreeSet, HashMap},
+        ffi::OsStr,
+    };
 
     use super::*;
 
@@ -378,7 +436,16 @@ mod tests {
             human_role: None,
             version: "1",
         };
-        let inherited = ["DEMO_FORMAT", "DEMO_DB", "DEMONSTRATION", "PATH"].map(OsString::from);
+        let inherited = [
+            "DEMO_FORMAT",
+            "DEMO_DB",
+            "DEMONSTRATION",
+            "PATH",
+            "GIT_INDEX_FILE",
+            "GIT_CONFIG_PARAMETERS",
+            "GIT_CONFIG_NOSYSTEM",
+        ]
+        .map(OsString::from);
         let directory = Path::new("/work");
         let command = isolated_from(
             Path::new("/bin/demo"),
@@ -391,6 +458,8 @@ mod tests {
 
         let removed = [
             "DEMO_FORMAT",
+            "GIT_INDEX_FILE",
+            "GIT_CONFIG_PARAMETERS",
             "CLAUDE_CODE_SESSION_ID",
             "NO_COLOR",
             "SOMETHING_LOCAL",
@@ -400,7 +469,11 @@ mod tests {
         }
         let set = [
             ("HOME", "/work/home"),
+            ("XDG_CONFIG_HOME", "/work/config"),
+            ("XDG_CACHE_HOME", "/work/cache"),
             ("XDG_DATA_HOME", "/work/data"),
+            ("XDG_STATE_HOME", "/work/state"),
+            ("GIT_CONFIG_NOSYSTEM", "1"),
             ("DEMO_DB", "/work/demo.db"),
         ];
         for (name, value) in set {
@@ -412,5 +485,102 @@ mod tests {
             removed.len() + AGENT_MARKERS.len() + SCRUBBED.len() + set.len()
         );
         assert_eq!(command.get_current_dir(), Some(directory));
+    }
+
+    /// The command starts in the directory, so a relative one in a variable
+    /// would be read from inside it.
+    #[test]
+    fn a_relative_directory_is_resolved_against_the_current_one() {
+        let tool = ToolInfo {
+            name: "demo",
+            env_prefix: "DEMO",
+            human_role: None,
+            version: "1",
+        };
+        let command = isolated_command(Path::new("/bin/demo"), &tool, Path::new("work"), &[]);
+        let expected = std::env::current_dir().unwrap().join("work");
+        assert_eq!(command.get_current_dir(), Some(expected.as_path()));
+        let changes: HashMap<_, _> = command.get_envs().collect();
+        let home = expected.join("home");
+        assert_eq!(
+            changes.get(OsStr::new("HOME")),
+            Some(&Some(home.as_os_str()))
+        );
+    }
+
+    /// The command starts in the directory, so a relative path to the program
+    /// would be looked for there. A bare name is left to `PATH`.
+    #[test]
+    fn a_relative_program_path_is_resolved_against_the_current_one() {
+        let tool = ToolInfo {
+            name: "demo",
+            env_prefix: "DEMO",
+            human_role: None,
+            version: "1",
+        };
+        let program = |path: &str| {
+            let command = isolated_command(Path::new(path), &tool, Path::new("/work"), &[]);
+            PathBuf::from(command.get_program())
+        };
+        let current = std::env::current_dir().unwrap();
+        assert_eq!(program("out/demo"), current.join("out/demo"));
+        assert_eq!(program("./demo"), current.join("demo"));
+        assert_eq!(program("demo"), PathBuf::from("demo"));
+        assert_eq!(program("/bin/demo"), PathBuf::from("/bin/demo"));
+    }
+
+    /// Fails when a belay crate names a base directory variable that a run
+    /// neither sets nor removes, so that it would still point at the caller's
+    /// own.
+    #[test]
+    fn every_base_directory_variable_of_belay_is_set_for_a_run() {
+        fn sources(directory: &Path, found: &mut Vec<PathBuf>) {
+            for entry in fs::read_dir(directory).unwrap() {
+                let path = entry.unwrap().path();
+                if path.is_dir() {
+                    sources(&path, found);
+                } else if path.extension() == Some(OsStr::new("rs")) {
+                    found.push(path);
+                }
+            }
+        }
+        let mut files = Vec::new();
+        for entry in fs::read_dir(Path::new(env!("CARGO_MANIFEST_DIR")).join("..")).unwrap() {
+            let krate = entry.unwrap().path();
+            if !krate.ends_with("belay-test") {
+                sources(&krate.join("src"), &mut files);
+            }
+        }
+        let mut names = BTreeSet::new();
+        for file in files {
+            let text = fs::read_to_string(file).unwrap();
+            // Every quoted name, such as the argument of `xdg_base`.
+            for quoted in text.split("\"XDG_").skip(1) {
+                let rest: String = quoted
+                    .chars()
+                    .take_while(|c| c.is_ascii_uppercase() || *c == '_')
+                    .collect();
+                names.insert(format!("XDG_{rest}"));
+            }
+        }
+        assert!(names.contains("XDG_CONFIG_HOME"), "{names:?}");
+
+        let tool = ToolInfo {
+            name: "demo",
+            env_prefix: "DEMO",
+            human_role: None,
+            version: "1",
+        };
+        let command = isolated_command(Path::new("/bin/demo"), &tool, Path::new("/work"), &[]);
+        let changes: HashMap<_, _> = command.get_envs().collect();
+        for name in names {
+            let change = changes.get(OsStr::new(&name));
+            assert!(
+                change.is_some_and(|value| {
+                    value.is_none_or(|value| Path::new(value).starts_with("/work"))
+                }),
+                "{name} is neither removed nor set inside the directory of a run"
+            );
+        }
     }
 }
