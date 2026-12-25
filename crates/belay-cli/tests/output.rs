@@ -128,3 +128,18 @@ fn a_removed_current_directory_is_a_storage_error() {
         "{message}"
     );
 }
+
+/// The reader of standard error may be gone before a tool logs, which must
+/// change nothing else.
+#[test]
+fn a_log_line_to_a_closed_standard_error_changes_nothing_else() {
+    let (reader, writer) = std::io::pipe().unwrap();
+    drop(reader);
+    let output = common::command(common::TOOL)
+        .args(["progress", "--noise", "--text"])
+        .stderr(writer)
+        .output()
+        .unwrap();
+    assert_eq!(output.status.code(), Some(0), "{:?}", output.status);
+    assert_eq!(output.stdout, b"outcome: done\n");
+}

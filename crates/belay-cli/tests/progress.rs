@@ -2,7 +2,9 @@
 
 mod common;
 
+use std::io::{BufRead, BufReader, Read, Write};
 use std::os::unix::process::ExitStatusExt;
+use std::process::Stdio;
 use std::time::Duration;
 
 use belay_test::{Captured, Terminals, run_in_terminals};
@@ -34,6 +36,16 @@ fn a_terminal_gets_a_bar_on_standard_error_only() {
     assert!(err.contains("2/3"), "{err:?}");
     assert!(!out.contains("step"), "{out:?}");
     assert_eq!(out, "outcome: done\n");
+}
+
+/// Draws are rate limited, so the last of many quick reports is drawn later.
+#[test]
+fn the_latest_step_is_drawn_while_the_command_stalls_on_it() {
+    let (captured, _, err) = run(&["stall", "--text"], &[], true);
+    assert!(captured.status.success(), "{err:?}");
+    assert!(err.contains("500/501 the last file"), "{err:?}");
+    // Nothing is drawn once the bar is gone.
+    assert!(err.ends_with("\x1b[2K"), "{err:?}");
 }
 
 #[test]
@@ -112,4 +124,44 @@ fn an_interrupt_leaves_the_terminal_clean() {
     assert!(err.contains("step two"), "a bar was drawn: {err:?}");
     assert!(err.ends_with("\x1b[2K"), "{err:?}");
     assert!(!err.contains("\x1b[?25l"), "{err:?}");
+}
+
+#[test]
+fn an_interrupt_after_the_work_leaves_the_terminal_clean() {
+    let (captured, out, err) = run(&["interrupt-after-work", "--text"], &[], true);
+    assert_eq!(captured.status.signal(), Some(2), "{out:?} {err:?}");
+    assert_eq!(out, "");
+    assert!(err.contains("step two"), "a bar was drawn: {err:?}");
+    assert!(err.ends_with("\x1b[2K"), "{err:?}");
+}
+
+/// A tool may outlive its terminal, as after a closed window when it handles
+/// SIGHUP. What it writes there is lost, and nothing else changes.
+#[test]
+fn a_terminal_that_goes_away_under_a_bar_changes_nothing_else() {
+    let terminal = rustix_openpty::openpty(None, None).unwrap();
+    // The child gets its own copy of the user side. Keeping the controller out
+    // of the child lets closing it here close the terminal.
+    rustix::io::fcntl_setfd(&terminal.controller, rustix::io::FdFlags::CLOEXEC).unwrap();
+    let mut child = command(TOOL)
+        .env("TERM", "xterm")
+        .args(["log-once-told", "--text"])
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(terminal.user)
+        .spawn()
+        .unwrap();
+    let mut stdout = BufReader::new(child.stdout.take().unwrap());
+    let mut ready = String::new();
+    stdout.read_line(&mut ready).unwrap();
+    assert_eq!(ready, "ready\n");
+
+    drop(terminal.controller);
+    child.stdin.take().unwrap().write_all(b"go\n").unwrap();
+
+    let mut rest = String::new();
+    stdout.read_to_string(&mut rest).unwrap();
+    let status = child.wait().unwrap();
+    assert_eq!(status.code(), Some(0), "{status:?}");
+    assert_eq!(rest, "told: true\n");
 }

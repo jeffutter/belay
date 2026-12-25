@@ -75,9 +75,10 @@ A long-running command shows progress through `Cli::progress`, which gives its l
 
 * Progress goes to standard error, never standard output, so a result stays parseable.
 * It is drawn only when standard error is a terminal, the format of errors is text, and no agent marker is set. In every other case, including the JSON format, `report` does nothing and standard error holds only what this contract says it holds: no periodic lines, no escape sequences.
+* A bar that is shown is drawn again several times a second, so the spinner moves and the latest report stays on screen while the command makes no new one.
 * The display is never coloured, so `NO_COLOR` changes nothing.
 * The bar is lifted off the screen for each log line, warning and result, and removed before `finish` writes the result. Warnings still follow the result, and the error is still the last thing on standard error.
-* On SIGINT in `run_async` the bar is cleared before the process ends by the signal. The cursor is never hidden.
+* On SIGINT in or after `run_async` the bar is cleared before the process ends by the signal, as "Signals" says. The cursor is never hidden.
 
 When a reader closes a pipe, writing to that stream stops and nothing else changes: the exit status stays. Any other failure to write the result or a warning is a `storage` error with status 8, whatever status the result had. A result that cannot be serialized is a `failure` with status 1.
 
@@ -151,12 +152,15 @@ A command that takes content as raw bytes has a required `PATH` argument. `-` re
 
 This applies to a command that waits and runs through the runner in `belay-cli`.
 
-* While the command runs, SIGINT cancels it, and the process then ends by that signal. It does not print a result.
-* Ending a cancelled command can be delayed by blocking work that is still running. A second SIGINT during that delay does nothing.
-* Once the command's work has finished without an interrupt, SIGINT ends the process by that signal at once. This includes the time the runner waits for remaining blocking work and the time the result is written.
+* While the command runs, SIGINT cancels it, and the process then ends by that signal. It does not print a result, also when the signal arrives as the command finishes. What the command printed while it ran stays printed.
+* The command sees the signal when it next waits. Ending it can also be delayed by blocking work that is still running, such as a read of standard input.
+* A second SIGINT ends the process by that signal at once, in all of these cases.
+* Once the command's work has finished without an interrupt, the first SIGINT ends the process by that signal. This includes the time the runner waits for remaining blocking work and the time the result is written.
+* The progress bar is removed before the first SIGINT ends the process. A second one that does not wait for the first may leave it on screen, and so may a signal to a command that does not use the runner.
+* With several runners on threads of one process, SIGINT cancels each command that is running, and the process ends when each has been cancelled.
 * SIGTERM keeps its default action.
 
-A server does not use the runner. It builds its own runtime and decides what its signals do. `belay_cli::shutdown_signal()` is the usual choice: it completes on SIGINT or SIGTERM, and a server that ends then removes its discovery socket and exits 0. The sample's `serve` does this.
+A server does not use the runner. It builds its own runtime and decides what its signals do. `belay_cli::shutdown_signal()` is the usual choice: it completes on SIGINT or SIGTERM, and a server that ends then removes its discovery socket and exits 0. The sample's `serve` does this. A second SIGINT or SIGTERM, during a shutdown that is slow or stuck, ends the process by that signal at once, and the socket may remain. A server that drops the future before it completes gives both signals back their default action.
 
 ## Database
 

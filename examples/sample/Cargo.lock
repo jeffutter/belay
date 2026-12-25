@@ -68,6 +68,7 @@ dependencies = [
  "belay-core",
  "clap",
  "clap_complete",
+ "console",
  "indicatif",
  "serde",
  "serde_json",

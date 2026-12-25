@@ -22,6 +22,7 @@ impl Cli {
     pub fn emit<T: Render>(&self, value: &T) -> Result<(), CliError> {
         let result = match self.payload(value) {
             Ok(payload) => self
+                .display
                 .bars
                 .suspend(|| write(&mut **self.out.borrow_mut(), &payload)),
             Err(error) => Err(error),
@@ -63,9 +64,7 @@ impl Cli {
         // The command is over, so what is written next must not share the
         // screen with a bar its logic left.
         // A bar that is still alive would be drawn again after each write.
-        let _ = self.bars.clear();
-        self.bars
-            .set_draw_target(indicatif::ProgressDrawTarget::hidden());
+        self.display.close();
         match r {
             Ok(value) => match self.emit(&value) {
                 Ok(()) => value.status().exit(),
@@ -109,7 +108,8 @@ impl Cli {
 
     fn write_warning(&self, warning: &Warning) -> Result<(), CliError> {
         let line = format!("warning: {}\n", warning.0);
-        self.bars
+        self.display
+            .bars
             .suspend(|| write(&mut **self.err.borrow_mut(), line.as_bytes()))
     }
 

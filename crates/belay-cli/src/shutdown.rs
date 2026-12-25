@@ -5,16 +5,26 @@ use std::future::Future;
 use tokio::signal::unix::{SignalKind, signal};
 
 use crate::CliError;
+use crate::signals::Hold;
 
 /// Starts catching SIGINT and SIGTERM, and returns a future that completes when
 /// either arrives. A signal that arrives before the future is first polled is
 /// not lost.
 ///
+/// A second SIGINT or SIGTERM ends the process by that signal at once, so a
+/// shutdown that is slow or stuck can still be stopped, though it then leaves
+/// its discovery socket behind. A future that is dropped before it completes
+/// gives both signals back their default action. An earlier
+/// [`run_async`](crate::run_async) changes none of this.
+///
+/// While the future is held, the signals are the server's: a `run_async` in the
+/// same process, on any thread, goes on, and the server has to end one that
+/// does not finish by itself.
+///
 /// A server calls this in its own runtime before it tells a caller that it is
 /// ready, and then serves until the future completes. Without it SIGTERM,
 /// which service managers send, ends the process at once and leaves the
-/// discovery socket behind. A command that waits uses
-/// [`run_async`](crate::run_async) instead.
+/// discovery socket behind. A command that waits uses `run_async` instead.
 ///
 /// # Errors
 ///
@@ -24,13 +34,19 @@ use crate::CliError;
 ///
 /// When called outside a tokio runtime.
 pub fn shutdown_signal() -> Result<impl Future<Output = ()> + Send + 'static, CliError> {
+    let hold = Hold::server().map_err(CliError::Runtime)?;
     let mut interrupt = signal(SignalKind::interrupt()).map_err(CliError::Runtime)?;
     let mut terminate = signal(SignalKind::terminate()).map_err(CliError::Runtime)?;
+    // One that arrived between the two steps above has not reached tokio.
+    let arrived = hold.stopping();
     Ok(async move {
-        tokio::select! {
-            _ = interrupt.recv() => {}
-            _ = terminate.recv() => {}
+        if !arrived {
+            tokio::select! {
+                _ = interrupt.recv() => {}
+                _ = terminate.recv() => {}
+            }
         }
+        hold.stopped();
     })
 }
 

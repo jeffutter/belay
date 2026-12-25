@@ -117,9 +117,9 @@ Set `human_role` to `None`, and leave `human = ...` out of `global_args!`, for a
 
 * `cli.emit` writes a result before the command ends, as a server does when it is ready.
 * `cli.warn` writes a warning before a failure.
-* `cli.init_logging()` sends `tracing` events to standard error at the level in `<PREFIX>_LOG` (default `info`). Use `tracing::info!` and its siblings for lines that are neither a result nor a warning, such as a server's start-up and per-request lines.
+* `cli.init_logging()` sends `tracing` events to standard error at the level in `<PREFIX>_LOG` (`RUST_LOG` syntax; default `info`, also for a value that does not parse; a word without `=` must be a level, so a whole target is `hyper=trace`). Use `tracing::info!` and its siblings for lines that are neither a result nor a warning, such as a server's start-up and per-request lines.
 
-Commands that wait run inside `run_async`, which ends the process on SIGINT. A server builds its own runtime and stops on `belay_cli::shutdown_signal()`, which completes on SIGINT or SIGTERM. Call it before the result that says the server is ready, as `serve` in the sample does.
+Commands that wait run inside `run_async`, which ends the process on SIGINT. Do not block inside the future: SIGINT is seen when it next waits, and only a second one ends a process that does not. A server builds its own runtime and stops on `belay_cli::shutdown_signal()`, which completes on SIGINT or SIGTERM; a second signal then ends the process at once. Call it before the result that says the server is ready, as `serve` in the sample does.
 
 A command that writes files for the caller, such as `get --out`, uses `belay_cli::write_tree(dir, files)`. It checks every path and everything already on disk before it writes anything, never follows a symlink below `dir`, and replaces each file atomically. A refusal is `Category::Refused` and a failed write is `Category::Storage`. `TreeError` maps each to its `Category`, so wrap it in the tool's error type.
 

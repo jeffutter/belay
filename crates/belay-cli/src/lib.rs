@@ -23,6 +23,7 @@ mod parse;
 mod progress;
 mod run_async;
 mod shutdown;
+mod signals;
 mod text;
 mod tree;
 mod usage;

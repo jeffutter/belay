@@ -64,6 +64,32 @@ pub enum Command {
         #[arg(long)]
         interrupt: bool,
     },
+    /// Reports many steps at once, then stays on the last one for a while
+    Stall,
+    /// Draws a bar, waits for a line on standard input, then logs
+    LogOnceTold,
+    /// Blocks inside a poll until a line arrives, which is its last poll
+    BlockInPoll,
+    /// Waits until it is interrupted, over blocking work that reads a line
+    HangOverBlockingWork,
+    /// Raises SIGINT once its work has finished, with a bar on screen and
+    /// blocking work left
+    InterruptAfterWork,
+    /// Waits in two runs at once, one of which is slow to drop
+    HangTwice,
+    /// Runs a command that waits, then serves until a stop signal, and then
+    /// takes until a line arrives to shut down
+    Serve {
+        /// Gives the shutdown future up without waiting on it
+        #[arg(long)]
+        give_up: bool,
+        /// Serves while a command that waits runs on another thread
+        #[arg(long, conflicts_with = "give_up")]
+        beside_a_run: bool,
+        /// Waits until it is interrupted once the server has shut down
+        #[arg(long)]
+        then_hang: bool,
+    },
     /// Waits until it is interrupted
     Hang {
         /// Completes another wait first
@@ -303,6 +329,106 @@ fn dispatch(cli: Cli, command: Command) -> ExitCode {
                 },
             )
         }
+        Command::Stall => {
+            let progress = cli.progress();
+            for step in 0..500 {
+                progress.report(step, Some(501), "small file");
+            }
+            progress.report(500, Some(501), "the last file");
+            std::thread::sleep(std::time::Duration::from_secs(1));
+            drop(progress);
+            done(cli, Raw(b"done\n".to_vec()))
+        }
+        Command::LogOnceTold => {
+            cli.init_logging();
+            let progress = cli.progress();
+            progress.report(1, Some(3), "step one");
+            if let Err(error) = cli.emit(&Raw(b"ready\n".to_vec())) {
+                return cli.finish(Err::<Raw, _>(error));
+            }
+            let told = std::io::stdin().read_line(&mut String::new());
+            tracing::info!("a log line");
+            progress.report(2, Some(3), "step two");
+            drop(progress);
+            done(cli, Raw(format!("told: {}\n", told.is_ok()).into_bytes()))
+        }
+        Command::BlockInPoll => {
+            let waited = run_async(async {
+                cli.emit(&Raw(b"ready\n".to_vec()))?;
+                read_line();
+                Ok::<_, CliError>(Raw(b"result\n".to_vec()))
+            });
+            cli.finish(waited.and_then(|result| result))
+        }
+        Command::HangOverBlockingWork => {
+            let waited = run_async(async {
+                tokio::task::spawn_blocking(read_line);
+                cli.emit(&Raw(b"ready\n".to_vec()))?;
+                let _guard = Dropped;
+                pending::<Result<Raw, CliError>>().await
+            });
+            cli.finish(waited.and_then(|result| result))
+        }
+        Command::InterruptAfterWork => {
+            let progress = cli.progress();
+            progress.report(2, Some(3), "step two");
+            let waited = run_async(async {
+                let (shutting_down, shut_down) = std::sync::mpsc::channel::<()>();
+                // Dropped with the runtime, after the work has finished.
+                tokio::spawn(async move {
+                    let _shutting_down = shutting_down;
+                    pending::<()>().await
+                });
+                tokio::task::spawn_blocking(move || {
+                    // Ends when the sender is dropped.
+                    let _ = shut_down.recv();
+                    let _ = signal_hook::low_level::raise(signal_hook::consts::SIGINT);
+                    std::thread::sleep(std::time::Duration::from_secs(30));
+                });
+                // Both tasks start before this returns.
+                tokio::task::yield_now().await;
+            });
+            done(
+                cli,
+                Raw(format!("returned: {}\n", waited.is_ok()).into_bytes()),
+            )
+        }
+        Command::HangTwice => {
+            std::thread::spawn(|| {
+                let _ = run_async(async {
+                    let _guard = SlowlyDropped;
+                    say("ready");
+                    pending::<()>().await
+                });
+            });
+            let waited = run_async(async {
+                let _guard = Dropped;
+                say("ready");
+                pending::<Result<Raw, CliError>>().await
+            });
+            cli.finish(waited.and_then(|result| result))
+        }
+        Command::Serve {
+            give_up,
+            beside_a_run,
+            then_hang,
+        } => {
+            let mut served = run_async(async {}).and_then(|()| {
+                if beside_a_run {
+                    start_a_run();
+                }
+                serve(give_up)
+            });
+            if then_hang {
+                served = served.and_then(|()| {
+                    run_async(async {
+                        say("hanging");
+                        pending::<()>().await
+                    })
+                });
+            }
+            cli.finish(served.map(|()| Raw(Vec::new())))
+        }
         Command::Hang { after_a_run } => {
             if after_a_run && let Err(error) = run_async(async {}) {
                 return cli.finish(Err::<Raw, _>(error));
@@ -316,6 +442,61 @@ fn dispatch(cli: Cli, command: Command) -> ExitCode {
             });
             cli.finish(waited.and_then(|result| result))
         }
+    }
+}
+
+/// Starts a command that waits for ever on a thread of its own, and returns
+/// once it is waiting.
+fn start_a_run() {
+    let (started, waiting) = std::sync::mpsc::channel();
+    std::thread::spawn(move || {
+        let _ = run_async(async {
+            let _ = started.send(());
+            pending::<()>().await
+        });
+    });
+    let _ = waiting.recv();
+}
+
+/// Serves until a stop signal, then takes until a line arrives to shut down.
+fn serve(give_up: bool) -> Result<(), CliError> {
+    let runtime = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .map_err(CliError::Runtime)?;
+    runtime.block_on(async {
+        let stop = belay_cli::shutdown_signal()?;
+        if give_up {
+            drop(stop);
+        } else {
+            say("ready");
+            stop.await;
+        }
+        say("stopped");
+        read_line();
+        Ok(())
+    })
+}
+
+/// Writes a line for the test to wait for.
+fn say(line: &str) {
+    use std::io::Write as _;
+    let mut stdout = std::io::stdout().lock();
+    let _ = writeln!(stdout, "{line}").and_then(|()| stdout.flush());
+}
+
+/// Blocks until the test writes a line.
+fn read_line() {
+    let _ = std::io::stdin().read_line(&mut String::new());
+}
+
+/// Says on standard error that it was dropped, after taking a while.
+struct SlowlyDropped;
+
+impl Drop for SlowlyDropped {
+    fn drop(&mut self) {
+        std::thread::sleep(std::time::Duration::from_millis(300));
+        eprintln!("slowly dropped");
     }
 }
 

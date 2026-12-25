@@ -24,6 +24,7 @@ belay-macros = { path = "crates/belay-macros" }
 belay-test = { path = "crates/belay-test" }
 clap = "4.6"
 clap_complete = "4.6"
+console = { version = "0.16", default-features = false, features = ["std"] }
 heck = "0.5"
 insta = "1"
 proc-macro2 = "1"
