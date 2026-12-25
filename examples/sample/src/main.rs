@@ -442,12 +442,12 @@ fn status(cli: &Cli) -> Result<Address, MainError> {
 fn doctor(cli: &Cli) -> Result<Diagnostics, MainError> {
     let ctx = context(cli, cli.cwd()?)?;
     let (format, reason) = cli.format();
-    // A git that cannot run is what doctor exists to find, so it is a problem
-    // in the report and not an error that ends the command.
+    // A git that cannot run or refuses the directory is what doctor exists to
+    // find, so it is a problem in the report and not an error that ends the command.
     let mut problems = Vec::new();
     let scope = match belay_git::detect(&ctx.cwd) {
         Ok(scope) => Some(scope.report()),
-        Err(error @ belay_git::Error::Run { .. }) => {
+        Err(error @ (belay_git::Error::Run { .. } | belay_git::Error::Git { .. })) => {
             problems.push(error.to_string());
             None
         }

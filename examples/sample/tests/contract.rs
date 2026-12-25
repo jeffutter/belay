@@ -403,6 +403,7 @@ fn a_note_records_the_repository_it_was_written_from() {
             .current_dir(notes.directory.path())
             .env_remove("GIT_DIR")
             .env_remove("GIT_WORK_TREE")
+            .env_remove("GIT_INDEX_FILE")
             .env("GIT_CONFIG_GLOBAL", "/dev/null")
             .env("GIT_CONFIG_NOSYSTEM", "1")
             .env("GIT_AUTHOR_NAME", "Test")
@@ -509,6 +510,50 @@ fn doctor_reports_a_missing_git_as_a_problem_in_both_formats() {
     let stdout = String::from_utf8_lossy(&text.stdout);
     assert!(stdout.contains("problem: cannot run git in "), "{stdout}");
     assert!(stdout.contains("database"), "{stdout}");
+}
+
+#[test]
+fn a_refusal_of_git_warns_on_put_and_is_a_problem_for_doctor() {
+    let notes = Notes::new();
+    let repository = notes.directory.path().join("repository");
+    let init = Command::new("git")
+        .args(["init", "-q"])
+        .arg(&repository)
+        .env("GIT_CONFIG_GLOBAL", "/dev/null")
+        .status()
+        .unwrap();
+    assert!(init.success());
+    // What `safe.directory` guards against, without a second user.
+    let refused = |args: &[&str]| {
+        let mut command = notes.command_with(
+            args,
+            &[
+                ("GIT_TEST_ASSUME_DIFFERENT_OWNER", "1"),
+                ("GIT_CONFIG_NOSYSTEM", "1"),
+            ],
+        );
+        Running(command.current_dir(&repository).spawn().unwrap()).finish()
+    };
+
+    let put = refused(&["put", "a", "one", "--base", "0", "--json"]);
+    assert_status(&put, Status::Done);
+    assert_eq!(result(&put)["project_root"], json!(null));
+    let stderr = String::from_utf8_lossy(&put.stderr);
+    assert!(
+        stderr.starts_with("warning: project root not recorded: git failed in "),
+        "{stderr}"
+    );
+
+    let doctor = refused(&["doctor", "--json"]);
+    assert_status(&doctor, Status::Findings);
+    let report: Value = serde_json::from_slice(&doctor.stdout).unwrap();
+    assert!(
+        report["problems"][0]
+            .as_str()
+            .unwrap()
+            .contains("safe.directory"),
+        "{report}"
+    );
 }
 
 #[test]

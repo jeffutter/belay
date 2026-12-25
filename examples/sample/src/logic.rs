@@ -39,8 +39,7 @@ pub struct Ctx {
     pub db: PathBuf,
 }
 
-#[derive(Debug, Serialize, JsonSchema, belay_core::Report)]
-#[report(done)]
+#[derive(Debug, Serialize, JsonSchema)]
 pub struct Note {
     pub name: String,
     pub body: String,
@@ -50,6 +49,19 @@ pub struct Note {
     pub author: String,
     /// The root checkout of the repository the note was last written from.
     pub project_root: Option<String>,
+    /// What a write could not do. Not part of the result.
+    #[serde(skip)]
+    pub warnings: Vec<Warning>,
+}
+
+impl Report for Note {
+    fn status(&self) -> Status {
+        Status::Done
+    }
+
+    fn warnings(&self) -> &[Warning] {
+        &self.warnings
+    }
 }
 
 impl Note {
@@ -61,6 +73,7 @@ impl Note {
             sealed: row.get(3)?,
             author: row.get(4)?,
             project_root: row.get(5)?,
+            warnings: Vec::new(),
         })
     }
 }
@@ -195,11 +208,16 @@ pub struct PutInput {
 /// Writes a note, unless it is sealed or has changed since the caller read it.
 pub fn put(ctx: &Ctx, input: PutInput) -> Result<Note, Error> {
     // Before the transaction, which must not wait for another program.
-    let project_root = match belay_git::detect(&ctx.cwd)? {
-        belay_git::Scope::None => None,
-        belay_git::Scope::Checkout { root } | belay_git::Scope::Worktree { root, .. } => {
-            Some(root.to_string_lossy().into_owned())
+    // The root is only recorded, so a git that refuses the directory does not
+    // stop the write.
+    let mut warnings = Vec::new();
+    let project_root = match belay_git::detect(&ctx.cwd) {
+        Ok(scope) => scope.root().map(|root| root.to_string_lossy().into_owned()),
+        Err(error @ belay_git::Error::Git { .. }) => {
+            warnings.push(Warning(format!("project root not recorded: {error}")));
+            None
         }
+        Err(error) => return Err(error.into()),
     };
     let mut conn = DB.open(&ctx.db)?;
     write(&mut conn, |tx| {
@@ -221,6 +239,7 @@ pub fn put(ctx: &Ctx, input: PutInput) -> Result<Note, Error> {
             sealed: false,
             author: ctx.caller.author.clone(),
             project_root,
+            warnings,
         };
         tx.execute(
             "INSERT INTO notes (name, body, revision, author, project_root) \

@@ -217,7 +217,7 @@ belay does not add a shared `--config` flag: it would reserve the name in every 
 
 ## Git scope
 
-belay asks the `git` program which repository a directory belongs to. The answer is one of:
+belay asks the `git` program, version 2.31 or later, which repository a directory belongs to. The answer is one of:
 
 * **none**
 * **checkout**, with the root of the checkout
@@ -225,14 +225,14 @@ belay asks the `git` program which repository a directory belongs to. The answer
 
 Paths are canonical. A submodule is its own project, so inside it the scope is the submodule.
 
-The scope is **none** when git exits with a failure (such as outside a repository), inside a git directory, in a bare repository, and in a linked worktree whose main checkout git does not record: the git directory is not named `.git` and `core.worktree` is not set.
+The scope is **none** outside a repository, inside a git directory, in a bare repository, and in a linked worktree whose main checkout git does not record: the git directory is not named `.git` and `core.worktree` is not set.
 
 For a linked worktree, `core.worktree` of the shared git directory names the root when it is set. Otherwise, a shared git directory named `.git` makes its parent directory the root. This also means:
 
 * A linked worktree of a bare repository whose directory is named `.git` is a **worktree** whose root is the parent of that directory, although nothing is checked out there. The bare directory and its parent are themselves **none**.
-* When `core.worktree` names a directory that does not exist, git cannot read the setting. The main checkout of that repository is **none**. A linked worktree treats the setting as unset: its root is the parent of a git directory named `.git`, and otherwise the scope is **none**.
+* When `core.worktree` names a directory that does not exist, git cannot read the setting. Asking from the main checkout of that repository is an error. A linked worktree treats the setting as unset: its root is the parent of a git directory named `.git`, and otherwise the scope is **none**.
 
-A directory that does not exist is **none**, so a caller may pass a project root that has been removed. The answer is an `unavailable` error when git cannot be started because it is not installed. It is a `storage` error when the directory exists at the check but was removed afterwards or cannot be entered (it has no execute permission), and when git reports a path that cannot be resolved or that contains a newline. Git inherits the environment, so `GIT_DIR` and `GIT_WORK_TREE` apply.
+A directory that does not exist is **none**, so a caller may pass a project root that has been removed. The answer is an `unavailable` error when git cannot be started because it is not installed, and when git fails for any reason other than being outside a repository, such as a `safe.directory` refusal or a linked worktree whose repository is gone; the message holds what git wrote. It is a `storage` error when the directory cannot be looked up (a parent directory cannot be searched), is removed after the check or cannot be entered (it has no execute permission), and when git reports a path that cannot be resolved or that contains a newline. The directory decides which repository is meant: git is run without the inherited variables that choose a repository, an index or an object store (`GIT_DIR`, `GIT_WORK_TREE`, `GIT_INDEX_FILE` and their kin), which git sets for its hooks. The `belay-git` documentation lists them. Settings passed with `git -c` still apply.
 
 ## Server discovery
 
