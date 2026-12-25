@@ -6,7 +6,9 @@
 #[allow(dead_code)]
 mod sample;
 
+use std::fs::File;
 use std::io::{BufRead, BufReader, Read};
+use std::net::TcpListener;
 use std::os::unix::process::ExitStatusExt;
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, ExitStatus, Output, Stdio};
@@ -230,6 +232,38 @@ fn a_wait_times_out() {
     assert_eq!(waited["note"]["revision"], 1);
 }
 
+/// Holds the lock that opening a new database waits for, as a process that is
+/// migrating it does. Dropping the file releases it.
+fn migration_lock(notes: &Notes) -> File {
+    let lock = File::create(notes.directory.path().join("sample.db.migrate.lock")).unwrap();
+    lock.lock().unwrap();
+    lock
+}
+
+#[test]
+fn a_wait_times_out_while_the_database_is_locked() {
+    let notes = Notes::new();
+    let _lock = migration_lock(&notes);
+
+    let output = notes.run(&["wait", "a", "--after", "1", "--timeout", "1"]);
+
+    assert_error(&output, Category::Busy);
+}
+
+#[test]
+fn an_interrupt_ends_a_wait_while_the_database_is_locked() {
+    let notes = Notes::new();
+    let _lock = migration_lock(&notes);
+    let mut waiting = notes.start(&["wait", "a", "--after", "9", "--timeout", "60"]);
+    thread::sleep(Duration::from_millis(500));
+    assert!(waiting.is_running());
+
+    waiting.signal("INT");
+
+    let status = waiting.wait();
+    assert_eq!(status.signal(), Some(2), "{status:?}");
+}
+
 #[test]
 fn a_wait_draws_no_progress_without_a_terminal() {
     let notes = Notes::new();
@@ -256,12 +290,25 @@ fn a_write_wakes_a_wait() {
     assert_eq!(result(&output)["note"]["revision"], 2);
 }
 
-/// Shows that `wait` runs where an interrupt ends it. The handler itself is
-/// tested in belay-cli.
+/// Shows that `wait` runs in the runner. The process starts with SIGINT
+/// ignored, as a shell starts a background job, so the signal ends it only
+/// through the handler of `run_async`, which is tested in belay-cli.
 #[test]
 fn an_interrupt_ends_a_wait() {
     let notes = Notes::new();
-    let mut waiting = notes.start(&["wait", "a", "--after", "9"]);
+    let mut shell = isolated_command(
+        Path::new("/bin/sh"),
+        &sample::TOOL,
+        notes.directory.path(),
+        &[],
+    );
+    shell
+        .args(["-c", r#"trap "" INT; exec "$0" "$@""#, SAMPLE])
+        .args(["wait", "a", "--after", "9"])
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped());
+    let mut waiting = Running(shell.spawn().unwrap());
     // The command prints nothing before its handler is installed.
     thread::sleep(Duration::from_millis(500));
     assert!(waiting.is_running());
@@ -320,52 +367,37 @@ fn served(server: &mut Running) -> Value {
     })
 }
 
-/// A port that was free when this returned.
-fn free_port() -> u16 {
-    std::net::TcpListener::bind("127.0.0.1:0")
-        .unwrap()
-        .local_addr()
-        .unwrap()
-        .port()
-}
-
-#[test]
-fn the_server_port_comes_from_the_variable_when_the_flag_is_silent() {
+/// The address a server started with `args` and `variables` says it serves.
+fn served_address(args: &[&str], variables: &[(&str, &str)]) -> String {
     let notes = Notes::new();
-    let port = free_port();
-    let mut server = Running(
-        notes
-            .command_with(&["serve"], &[("SAMPLE_PORT", &port.to_string())])
-            .spawn()
-            .unwrap(),
-    );
+    let mut server = Running(notes.command_with(args, variables).spawn().unwrap());
 
     let address = served(&mut server)["address"].as_str().unwrap().to_owned();
     server.signal("TERM");
 
-    assert!(address.ends_with(&format!(":{port}")), "{address}");
-    assert!(server.wait().success());
+    let status = server.wait();
+    assert!(status.success(), "{status:?}");
+    address
+}
+
+/// Port 0 picks a free port, so the server cannot lose a port to another
+/// process. Any port but the default shows that the variable was read.
+#[test]
+fn the_server_port_comes_from_the_variable_when_the_flag_is_silent() {
+    let address = served_address(&["serve"], &[("SAMPLE_PORT", "0")]);
+
+    assert!(!address.ends_with(":7979"), "{address}");
 }
 
 #[test]
 fn the_server_port_flag_outranks_the_variable() {
-    let notes = Notes::new();
-    let (given, named) = (free_port(), free_port());
-    let mut server = Running(
-        notes
-            .command_with(
-                &["serve", "--port", &given.to_string()],
-                &[("SAMPLE_PORT", &named.to_string())],
-            )
-            .spawn()
-            .unwrap(),
-    );
+    // Held, so a server that took the port from the variable could not start.
+    let taken = TcpListener::bind("127.0.0.1:0").unwrap();
+    let port = taken.local_addr().unwrap().port().to_string();
 
-    let address = served(&mut server)["address"].as_str().unwrap().to_owned();
-    server.signal("TERM");
+    let address = served_address(&["serve", "--port", "0"], &[("SAMPLE_PORT", &port)]);
 
-    assert!(address.ends_with(&format!(":{given}")), "{address}");
-    assert_ne!(given, named, "the test needs two ports");
+    assert!(!address.ends_with(":7979"), "{address}");
 }
 
 #[test]
@@ -450,6 +482,8 @@ fn the_skill_shows_the_commands_an_agent_may_see() {
         "{skill}"
     );
     assert!(!skill.contains("\n### `sample serve"), "{skill}");
+    // `serve` is not in the skill, so no advice may send an agent to it.
+    assert!(!skill.contains("start the server"), "{skill}");
 }
 
 #[test]

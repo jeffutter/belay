@@ -3,6 +3,7 @@
 
 mod logic;
 
+use std::convert::Infallible;
 use std::io;
 use std::net::Ipv4Addr;
 use std::path::PathBuf;
@@ -105,9 +106,7 @@ pub(crate) enum Command {
     /// Serve the database until interrupted.
     #[belay(local, hidden_from_skill)]
     Serve {
-        /// The port to listen on, on the loopback address; 0 picks a free one.
-        /// The default is 7979 (`SAMPLE_PORT`).
-        #[arg(long, value_name = "PORT")]
+        #[arg(long, value_name = "PORT", help = port_help())]
         port: Option<u16>,
     },
     /// Show the address of the running server.
@@ -142,6 +141,14 @@ pub(crate) enum Command {
         /// The topic to print; leave it out to list them.
         topic: Option<String>,
     },
+}
+
+fn port_help() -> String {
+    format!(
+        "The port to listen on, on the loopback address; 0 picks a free one. \
+         The default is {DEFAULT_PORT} (`{}`)",
+        belay_cli::variable::<Port>(&TOOL)
+    )
 }
 
 /// Where the server can be reached: its fields in discovery, and the result of
@@ -402,15 +409,6 @@ fn serve(cli: &Cli, port: u16) -> Result<(), MainError> {
             .local_addr()
             .map_err(MainError::Server)?
             .to_string();
-        tokio::spawn(async move {
-            loop {
-                // An accepted connection is closed at once. Accept fails
-                // transiently (out of descriptors); do not spin.
-                if listener.accept().await.is_err() {
-                    tokio::time::sleep(ACCEPT_RETRY).await;
-                }
-            }
-        });
         let status = ServerStatus::current(
             TOOL.version,
             Address {
@@ -420,14 +418,28 @@ fn serve(cli: &Cli, port: u16) -> Result<(), MainError> {
         let answerer = bound.insert(claim.bind()?).answerer(&status)?;
         // Registered before the result tells a caller that it may send one.
         let stop = belay_cli::shutdown_signal()?;
-        tokio::spawn(answerer.run());
         cli.emit(&Served {
             address,
             database: db.to_string_lossy().into_owned(),
         })?;
-        stop.await;
-        Ok(())
+        // Awaited here and not spawned, so that a listener or answerer that
+        // fails or panics ends the server rather than leaving it deaf.
+        tokio::select! {
+            () = stop => Ok(()),
+            never = accept(listener) => match never {},
+            Err(error) = answerer.run() => Err(error.into()),
+        }
     })
+}
+
+/// Closes each connection at once.
+async fn accept(listener: TcpListener) -> Infallible {
+    loop {
+        // Accept fails transiently (out of descriptors); do not spin.
+        if listener.accept().await.is_err() {
+            tokio::time::sleep(ACCEPT_RETRY).await;
+        }
+    }
 }
 
 fn status(cli: &Cli) -> Result<Address, MainError> {
@@ -484,6 +496,12 @@ pub(crate) fn skill() -> Skill<'static> {
         slots: &[("purpose", include_str!("../skill/purpose.md"))],
         command: Root::command(),
         specs: Command::specs(),
-        advice: &[],
+        // The usual advice for 3 says to start a server, which is a command this
+        // skill hides.
+        advice: &[(
+            3,
+            "Check the name with `sample list`. If `status` found no server, carry on: \
+             no other command needs one.",
+        )],
     }
 }

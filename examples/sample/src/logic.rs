@@ -2,6 +2,7 @@
 //! output. A second adapter could call these functions as they are.
 
 use std::path::PathBuf;
+use std::thread;
 use std::time::{Duration, Instant};
 
 use belay_core::{
@@ -12,9 +13,13 @@ use belay_sqlite::{Database, write};
 use schemars::JsonSchema;
 use serde::Serialize;
 use thiserror::Error;
+use tokio::sync::oneshot;
 
 /// How long `wait` sleeps between two looks at the database.
 const POLL: Duration = Duration::from_millis(100);
+
+/// The least time `wait` gives a look, so that a short timeout still reads.
+const LOOK: Duration = Duration::from_secs(1);
 
 pub const DB: Database = Database {
     migrations: &["CREATE TABLE notes (
@@ -167,6 +172,8 @@ pub enum Error {
     Refused(String),
     #[error("{0}")]
     NotFound(String),
+    #[error("the database did not answer within the timeout")]
+    Busy,
 }
 
 /// Through [`belay_sqlite::Error`], so that a locked database stays `busy`.
@@ -184,6 +191,7 @@ impl Categorize for Error {
             Self::Conflict(_) => Category::Conflict,
             Self::Refused(_) => Category::Refused,
             Self::NotFound(_) => Category::NotFound,
+            Self::Busy => Category::Busy,
         }
     }
 }
@@ -286,14 +294,26 @@ pub struct WaitInput {
 }
 
 /// Waits for a note to move past a revision. A missing note is at revision 0.
-/// Each look at the database is reported to `progress`.
+/// Each look at the database is reported to `progress`. A database that holds a
+/// look past the timeout ends the wait with the note as last read, or with
+/// [`Error::Busy`] when it was never read.
 pub async fn wait(ctx: &Ctx, input: WaitInput, progress: &dyn Progress) -> Result<Waited, Error> {
     // Elapsed time is compared with the timeout, because adding a huge timeout
     // to the present moment would overflow.
     let start = Instant::now();
     let mut checks = 0;
+    let mut last = None;
     loop {
-        let note = find(&DB.open(&ctx.db)?, &input.name)?;
+        let left = input.timeout.saturating_sub(start.elapsed());
+        let look = look(ctx.db.clone(), input.name.clone());
+        let Ok(note) = tokio::time::timeout(left.max(LOOK), look).await else {
+            let timed_out = |note| Waited {
+                note,
+                timed_out: true,
+            };
+            return last.map(timed_out).ok_or(Error::Busy);
+        };
+        let note = note?;
         checks += 1;
         progress.report(checks, None, &format!("waiting for note `{}`", input.name));
         if note
@@ -312,8 +332,26 @@ pub async fn wait(ctx: &Ctx, input: WaitInput, progress: &dyn Progress) -> Resul
                 timed_out: true,
             });
         }
+        last = Some(note);
         tokio::time::sleep(POLL.min(input.timeout - elapsed)).await;
     }
+}
+
+/// Reads a note on a thread of its own, because opening and reading a database
+/// block, for half a minute behind a migration. The caller can then give up or
+/// be cancelled. Unlike a `spawn_blocking` task, the thread does not keep the
+/// runtime, or the process, from ending.
+async fn look(db: PathBuf, name: String) -> Result<Option<Note>, Error> {
+    let (sender, receiver) = oneshot::channel();
+    thread::spawn(move || {
+        let note = DB
+            .open(&db)
+            .map_err(Error::from)
+            .and_then(|conn| Ok(find(&conn, &name)?));
+        // Nothing receives once the caller has given up.
+        let _ = sender.send(note);
+    });
+    receiver.await.expect("the look sends unless it panics")
 }
 
 fn find(conn: &Connection, name: &str) -> rusqlite::Result<Option<Note>> {
