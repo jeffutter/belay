@@ -730,6 +730,7 @@ What changes for a tool that was built on v0.2.0. The sections above and [the co
 | A discovery query gets `Error::Query` for an empty reply, and where a server holds the lock but refuses the connection, which read as not running | Nothing |
 | `isolated_command` also removes every `GIT_*` variable, `CI`, the color variables and `XDG_RUNTIME_DIR`, `XDG_CONFIG_DIRS` and `XDG_DATA_DIRS`; puts the other XDG base directories in the run's directory; and sets `GIT_CONFIG_NOSYSTEM=1` | Set what a test needs with `Command::env` |
 | `run_in_terminals` runs the command in a session of its own, with terminals of 24 rows by 80 columns, and a timeout kills its process group | Update tests that expect another size or your terminal |
+| On Linux the service module writes each `Environment` entry as a quoted string with `%` doubled, `"MYTOOL_DB=/home/me/..."`, so that a value may hold a space or a `%`. systemd reads the same variables; launchd's are written as before | A check that compares the entries or the unit file must expect the quotes and the `%%` |
 | The service module's `restartSec` defaults to `5` and it has a new `environment` option | Pass `restartSec = null` for systemd's delay |
 | `mkTool`'s `clippyExtraArgs` and `nextestExtraArgs` default to the whole workspace | Add `--workspace` to values of your own; fix what member crates now fail |
 | `mkTool` has a new check, `doctest`, which runs the documentation tests of the workspace's libraries | Fix the examples that fail |
