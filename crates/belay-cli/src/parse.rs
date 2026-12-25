@@ -9,12 +9,13 @@ use std::process::ExitCode;
 
 use belay_core::{
     Caller, Category, Env, ErrorBody, Format, FormatReason, IdentityFlags, ResolveError, Role,
-    Style, ToolInfo, decide, resolve,
+    RoleReason, Style, ToolInfo, decide, resolve,
 };
 use clap::error::ErrorKind;
 
 use crate::output::{deliver, print_error};
 use crate::progress::Display;
+use crate::text::check_positional_text;
 use crate::{CliError, Globals, usage_in_typed_order};
 
 /// The root `clap` command of a tool.
@@ -59,13 +60,10 @@ impl Cli {
     ) -> Result<(Cli, A), ExitCode> {
         // The format of a failure to parse or to resolve, read from the raw
         // arguments because there may be no parsed ones.
-        let flag = |name: &str| {
-            args.iter()
-                .take_while(|arg| *arg != "--")
-                .any(|arg| arg == name)
-        };
-        let early = decide(flag("--json"), flag("--text"), tool, &env, env.stderr_tty)
+        let raw = scan(A::command(), &args);
+        let early = decide(raw.json, raw.text, tool, &env, env.stderr_tty)
             .map_or(Format::Json, |(format, _)| format);
+        let mut escaped = raw.escaped.to_vec();
 
         // What `A::try_parse_from` does, over the command with its usage lines
         // put in order.
@@ -73,9 +71,10 @@ impl Cli {
         let parsed = command
             .try_get_matches_from_mut(args)
             .and_then(|mut matches| {
+                check_positional_text(&mut command, &matches, &mut escaped)?;
                 A::from_arg_matches_mut(&mut matches).map_err(|error| error.format(&mut command))
             })
-            .map_err(|error| reject(&error, early))?;
+            .map_err(|error| reject(&error, early, &env))?;
         let globals = parsed.globals();
         let settle = || -> Result<_, ResolveError> {
             let decide = |is_tty| decide(globals.json, globals.text, tool, &env, is_tty);
@@ -137,7 +136,8 @@ impl Cli {
     /// Who is calling, with the role forced to `role` whatever the flag, the
     /// variable, a marker or the terminals said. The author is the flag or the
     /// variable if one was stated, else the label of `role`; the session is
-    /// as in [`Cli::caller`]. `None` for a tool without a human role.
+    /// as in [`Cli::caller`]. The reason is [`RoleReason::Forced`]. `None` for a
+    /// tool without a human role.
     ///
     /// For a command that always runs as one role, such as a server that only
     /// humans use.
@@ -147,7 +147,11 @@ impl Cli {
             ..self.globals.identity.clone().unwrap_or_default()
         };
         // Cannot fail: a flag role skips the variable that can be invalid.
-        resolve(self.tool, &flags, &self.env, true).ok().flatten()
+        let caller = resolve(self.tool, &flags, &self.env, true).ok().flatten()?;
+        Some(Caller {
+            role_reason: RoleReason::Forced,
+            ..caller
+        })
     }
 
     /// The directory the process runs in.
@@ -161,14 +165,91 @@ impl Cli {
     }
 }
 
+/// What the raw arguments say without a successful parse.
+struct Scan<'a> {
+    json: bool,
+    text: bool,
+    /// The arguments after the `--` that ends the flags.
+    escaped: &'a [OsString],
+}
+
+/// Reads `args`, whose first item is the program name, as far as `command`
+/// tells which words are values of a flag: such a value is not a flag, also
+/// when it is `--text` or `--`.
+///
+/// Best effort, for a command line that may not parse: it follows subcommands
+/// and flags that take one value, and after an unknown or a misplaced word it
+/// may take a value for a flag.
+fn scan(mut command: clap::Command, args: &[OsString]) -> Scan<'_> {
+    // Copies the global flags to every subcommand.
+    command.build();
+    let mut current = &command;
+    let mut scan = Scan {
+        json: false,
+        text: false,
+        escaped: &[],
+    };
+    let mut words = args.iter().enumerate().skip(1).peekable();
+    while let Some((index, word)) = words.next() {
+        if word == "--" {
+            scan.escaped = &args[index + 1..];
+            break;
+        }
+        scan.json |= word == "--json";
+        scan.text |= word == "--text";
+        let Some(word) = word.to_str() else {
+            continue;
+        };
+        // The flag whose value is the next word, if `word` leaves one there.
+        let open = if let Some(long) = word.strip_prefix("--") {
+            current.get_arguments().find(|arg| {
+                arg.get_long() == Some(long)
+                    || arg
+                        .get_all_aliases()
+                        .is_some_and(|aliases| aliases.contains(&long))
+            })
+        } else if let Some(shorts) = word.strip_prefix('-') {
+            // In a cluster, the first flag that takes a value takes the rest.
+            let mut shorts = shorts.chars();
+            shorts
+                .find_map(|short| {
+                    current.get_arguments().find(|arg| {
+                        arg.get_short() == Some(short) && arg.get_action().takes_values()
+                    })
+                })
+                .filter(|_| shorts.as_str().is_empty())
+        } else {
+            if let Some(subcommand) = current.find_subcommand(word) {
+                current = subcommand;
+            }
+            None
+        };
+        if let Some(flag) = open
+            && flag.get_action().takes_values()
+            && !flag.is_require_equals_set()
+        {
+            words.next_if(|(_, value)| {
+                flag.is_allow_hyphen_values_set() || !value.as_encoded_bytes().starts_with(b"-")
+            });
+        }
+    }
+    scan
+}
+
 /// Writes what `clap` has to say instead of a parsed command, and returns the
 /// status to end with.
-fn reject(error: &clap::Error, format: Format) -> ExitCode {
+fn reject(error: &clap::Error, format: Format, env: &Env) -> ExitCode {
     let kind = error.kind();
     if matches!(kind, ErrorKind::DisplayHelp | ErrorKind::DisplayVersion) {
-        // `clap` prints these itself, to keep its colour on a terminal. It does
-        // not flush.
-        let printed = error.print().and_then(|()| io::stdout().flush());
+        // `clap` prints these itself on a terminal, to keep its colour.
+        // Elsewhere its own rules would let `CLICOLOR_FORCE` add colour, so
+        // the text is written plain. Neither flushes.
+        let printed = if env.stdout_tty && !env.no_color() {
+            error.print()
+        } else {
+            write!(io::stdout(), "{}", error.render())
+        };
+        let printed = printed.and_then(|()| io::stdout().flush());
         return match deliver(printed) {
             Ok(()) => ExitCode::SUCCESS,
             Err(failure) => {

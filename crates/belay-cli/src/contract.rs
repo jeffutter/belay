@@ -4,8 +4,9 @@
 //! input file, the JSON a command prints, the rules of an authoring format. A
 //! tool registers them once in a [`Contract`] and gives its command line two
 //! commands, `schema [NAME]` and `docs [TOPIC]`, whose handlers call
-//! [`Contract::schema`] and [`Contract::docs`]. The skill reference lists those
-//! commands like any other, so an agent is told to read them.
+//! [`Contract::schema_reply`] and [`Contract::docs_reply`]. The skill
+//! reference lists those commands like any other, so an agent is told to read
+//! them.
 
 use std::borrow::Cow;
 
@@ -28,7 +29,7 @@ struct Entry<T> {
 /// a JSON schema from the types its commands parse and print (for example with
 /// `schemars`), so it cannot drift from them. A schema that is not JSON, such
 /// as a TypeScript declaration file or a grammar, is registered as text and
-/// printed unchanged. Doc text may be built at run time.
+/// printed as it was registered. Doc text may be built at run time.
 #[derive(Debug, Clone, Default)]
 pub struct Contract {
     schemas: Vec<Entry<SchemaBody>>,
@@ -60,7 +61,8 @@ impl Contract {
     }
 
     /// Registers the schema `name` as text, such as a `.d.ts` file or a
-    /// grammar. `schema NAME` prints it unchanged in both output formats.
+    /// grammar. `schema NAME` prints it in both output formats as it was
+    /// registered, adding a final newline if it has none.
     ///
     /// # Panics
     ///
@@ -112,7 +114,7 @@ impl Contract {
     }
 
     /// The result of `schema [NAME]`: a JSON schema as pretty JSON, a text
-    /// schema unchanged, or with no name the index of schemas.
+    /// schema, or with no name the index of schemas.
     pub fn schema_reply(&self, name: Option<&str>) -> Result<ContractReply, ContractError> {
         match name {
             None => Ok(index(&self.schemas)),
@@ -204,9 +206,11 @@ pub struct IndexEntry {
 
 /// What `schema` and `docs` print.
 ///
-/// A body, JSON or text, is written unchanged in both output formats, so it can
+/// A body, JSON or text, is written the same in both output formats, with a
+/// final newline added if it has none, so it can
 /// be redirected into a file. An index is a JSON array of `{name, summary}` in the JSON
-/// format and one `name  summary` line each in the text format.
+/// format and in the text format one line each: the name, padded to the longest
+/// name, two spaces and the summary.
 ///
 /// Closed: the reply is an index or a body, and `Render` matches both.
 #[derive(Debug, Clone, PartialEq, Eq, belay_core::Report)]

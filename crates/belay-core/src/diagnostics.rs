@@ -171,6 +171,7 @@ fn role_reason_name(reason: RoleReason) -> String {
         RoleReason::Marker(name) => format!("marker {name}"),
         RoleReason::Terminal => "terminal".to_owned(),
         RoleReason::Default => "default".to_owned(),
+        RoleReason::Forced => "forced".to_owned(),
     }
 }
 

@@ -8,7 +8,7 @@ use belay_cli::{Globals, Parsed};
 use belay_core::ToolInfo;
 use clap::Parser;
 
-belay_cli::global_args!("BELAYTT", human = "human");
+belay_cli::global_args!(TOOL);
 
 const TOOL: ToolInfo = ToolInfo {
     name: "belaytt",

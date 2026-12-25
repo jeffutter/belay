@@ -40,8 +40,8 @@ const TOOL: ToolInfo = ToolInfo {
     version: env!("CARGO_PKG_VERSION"),
 };
 
-// The same prefix and human name as in `TOOL`.
-belay_cli::global_args!("MYTOOL", human = "human");
+// The shared flags follow the prefix and the human name of `TOOL`.
+belay_cli::global_args!(TOOL);
 
 /// Say hello.
 #[derive(Parser)]
@@ -103,7 +103,7 @@ fn main() -> ExitCode {
 }
 ```
 
-Set `human_role` to `None`, and leave `human = ...` out of `global_args!`, for a tool that does not tell its callers apart.
+Set `human_role` to `None` for a tool that does not tell its callers apart. It then has no `--role`, `--author` or `--session`.
 
 `Cli` gives the command what the process knows. Pass these facts into the logic:
 
@@ -173,7 +173,11 @@ fn body(put: Put) -> Result<String, belay_cli::TextError> {
 | `TitleFlag` | `--<name>` | `Option<String>` |
 | `ByteSource` | `PATH` positional | `Source`: bytes from standard input, or a path |
 
-`ByteSource` takes no `text_name!`. Its argument is always `PATH`, and its `resolve` takes the limit as an argument. The help it shows describes a file, a directory of them, or standard input. When your argument is something else, write your own sentence with `source_help!` and name it on the field, as in `ByteSource<ImportPath>`. The reading rules stay in belay either way. A text name must not be the name of a shared flag. When a command has several of these, create one `Input` and pass it to each `resolve`, so that a second read of standard input is refused. Before resolving, `ByteSource::is_stdin` says whether the caller named `-`, and `ByteSource::path` gives the path as written. Neither reads nor opens anything. Use them when a `-` needs a companion flag, so that a wrong call is refused instead of draining the caller's pipe up to the limit.
+`PositionalText` and `OptionalPositionalText` must be the last positional of their command, so a command has at most one of them. `--<name>-file` does not fill the positional's place, so `--body-file f extra` gives `extra` to the text and fails as a conflict, although the usage line shows that call.
+
+`ByteSource` takes no `text_name!`. Its argument is always `PATH`, and its `resolve` takes the limit as an argument. `PATH` is always required, also in an `Option<ByteSource>`. The help it shows describes a file, a directory of them, or standard input. When your argument is something else, write your own sentence with `source_help!` and name it on the field, as in `ByteSource<ImportPath>`. The reading rules stay in belay either way. A text name must not be the name of a shared flag. When a command has several of these, create one `Input` and pass it to each `resolve`, so that a second read of standard input is refused. Before resolving, `ByteSource::is_stdin` says whether the caller named `-`, and `ByteSource::path` gives the path as written. Neither reads nor opens anything. Use them when a `-` needs a companion flag, so that a wrong call is refused instead of draining the caller's pipe up to the limit.
+
+`Cli::parse` refuses a positional text that looks like a long flag, such as a mistyped `--jsno`, unless it follows `--` (see "Text input" in the contract). The types alone do not, so parse through `Cli::parse`.
 
 `resolve` fails with a `TextError`. Its `field` is the argument (`TextName::NAME`, or `path` for a `ByteSource`) and its `cause`, a `TextCause`, says what went wrong. The error's own text is the field, and belay appends the cause. The tool doesn't need a wrapper to produce `description: the input is empty`.
 
@@ -221,7 +225,7 @@ A command with several result types returns a `Reply`. It holds any `Render` val
   }
   ```
 
-  Show the variable in the flag's help with `variable::<Port>(&TOOL)`, so the text cannot drift from the lookup. Do not use `clap`'s `env`. It reads the process environment rather than the `Env` belay was given. It also refuses a variable that is set but empty, where belay counts it as unset. A `ValueEnum` type has no `FromStr`, so `stated` cannot parse one. Read such a variable with `Env::get` and refuse a value outside the enum.
+  Show the variable in the flag's help with `variable::<Port>(&TOOL)`, so the text cannot drift from the lookup. Do not use `clap`'s `env`. It reads the process environment rather than the `Env` belay was given. It also refuses a variable that is set but empty, where belay counts it as unset. A `ValueEnum` type has no `FromStr`, so give `stated_with` its parser, `|text| Color::from_str(text, false)`, with `clap::ValueEnum` in scope. Both refuse a variable that is not UTF-8, also for a path: to take any path, as `--db` does, read `Env::get_os` with the name from `variable`. Do not use `Env::get` for a value you check, because it reads bytes that are not UTF-8 as unset.
 * **Git:** each function below gives `None`, `Scope::None` or an empty list for a missing directory or one outside a repository. It fails only when git cannot be started or reports a path it cannot use.
   * `belay_git::detect` gives a `Scope`. `Scope::root()` gives its root checkout, or `None` for `Scope::None`.
   * `head` gives the commit hash and branch of a checkout.
@@ -230,7 +234,7 @@ A command with several result types returns a `Reply`. It holds any `Render` val
 * **Server:** the `belay-discovery` crate documentation gives the startup order: 1. claim, 2. bind your listeners, 3. bind the socket, 4. run the answerer, and 5. drop the socket last. Clients use `query`. A `ServerStatus<T>` is a result a command can return as it is. Give `T` a `belay_discovery::StatusText` (the text form, such as the URL) and `Reply::new(status)` prints the status as JSON, or `T`'s text.
 * **Skill:** build a `belay_skill::Skill` from a template and the command records, and give the tool the command `skill [--check <PATH>]`.
 * **Completions:** give the tool a `local`, `hidden_from_skill` command `completions <shell>` with a `belay_cli::Shell` argument (`#[arg(value_enum)]`). Its handler returns `belay_cli::Completions::new(Root::command(), shell, TOOL.name)` through `cli.finish`. `mkTool` runs it at build time (see step 8).
-* **Schemas and docs:** when the skill cannot hold a contract, build a `belay_cli::Contract` once and register each schema with `.schema(name, summary, value)` and each prose topic with `.doc(name, summary, text)`. `.doc` takes a `&'static str` or a `String` built at run time. A schema is a `serde_json::Value`, or text registered with `.schema_text(name, summary, text)` (a `.d.ts` file or a grammar) that `schema NAME` prints unchanged in both formats; derive it with `schemars` from the type the command prints (`serde_json::to_value(schemars::schema_for!(T))`) so it cannot drift. belay adds no `schemars` dependency. Give the tool two `local` commands, `schema [NAME]` and `docs [TOPIC]`, that are not `hidden_from_skill`, whose handlers return `contract.schema_reply(name.as_deref())` and `contract.docs_reply(topic.as_deref())` through `cli.finish`. The skill reference then lists them. A duplicate or empty name panics at registration. See the sample.
+* **Schemas and docs:** when the skill cannot hold a contract, build a `belay_cli::Contract` once and register each schema with `.schema(name, summary, value)` and each prose topic with `.doc(name, summary, text)`. `.doc` takes a `&'static str` or a `String` built at run time. A schema is a `serde_json::Value`, or text registered with `.schema_text(name, summary, text)` (a `.d.ts` file or a grammar) that `schema NAME` prints as it is in both formats, adding a final newline if it has none; derive it with `schemars` from the type the command prints (`serde_json::to_value(schemars::schema_for!(T))`) so it cannot drift. belay adds no `schemars` dependency. Give the tool two `local` commands, `schema [NAME]` and `docs [TOPIC]`, that are not `hidden_from_skill`, whose handlers return `contract.schema_reply(name.as_deref())` and `contract.docs_reply(topic.as_deref())` through `cli.finish`. The skill reference then lists them. A duplicate or empty name panics at registration. See the sample.
 
 ## 7. Copy the lint list
 

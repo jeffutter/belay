@@ -3,9 +3,9 @@
 //! The shared flags read their variables inside belay. A tool has these types
 //! for its own flags: declare the flag as an `Option` without `clap`'s `env`,
 //! name it once with [`env_flag!`](crate::env_flag), and settle its value with
-//! [`stated`](crate::stated). `clap` must not read the process environment:
-//! it rejects a variable that is set but empty, where belay counts an empty
-//! variable as unset.
+//! [`stated`](crate::stated) or [`stated_with`](crate::stated_with). `clap`
+//! must not read the process environment: it rejects a variable that is set
+//! but empty, where belay counts an empty variable as unset.
 
 use std::error::Error;
 use std::fmt::Display;
@@ -64,8 +64,12 @@ pub fn variable<F: EnvFlag>(tool: &ToolInfo) -> String {
 /// The value on the command line reaches the tool unchanged, empty included: it
 /// is the caller's own statement, which outranks the variable. Parsing the
 /// variable needs the value type to implement [`FromStr`], which covers the
-/// types `clap` parses by default. A `ValueEnum` does not, so name its type
-/// with [`variable`] and parse it in the adapter.
+/// types `clap` parses by default. A `ValueEnum` does not: give its parser to
+/// [`stated_with`].
+///
+/// The variable must be UTF-8, also for a `PathBuf`, which the flag itself
+/// takes in any bytes. For such a path, read
+/// [`Env::get_os`] with the name from [`variable`].
 ///
 /// ```
 /// use belay_cli::{env_flag, stated};
@@ -106,6 +110,52 @@ where
     V: FromStr,
     <V as FromStr>::Err: Display + Error + Send + Sync + 'static,
 {
+    stated_with::<F, V, _>(given, tool, env, str::parse)
+}
+
+/// [`stated`] for a value that `parse` reads from the variable's text, such as
+/// a `ValueEnum`.
+///
+/// ```
+/// use belay_cli::{env_flag, stated_with};
+/// use belay_core::{Env, ToolInfo};
+/// use clap::ValueEnum;
+///
+/// #[derive(Debug, Clone, PartialEq, ValueEnum)]
+/// enum Color {
+///     Red,
+///     Green,
+/// }
+///
+/// env_flag!(Paint, "color", "COLOR");
+///
+/// const TOOL: ToolInfo = ToolInfo {
+///     name: "mytool",
+///     env_prefix: "MYTOOL",
+///     human_role: None,
+///     version: "0",
+/// };
+/// let mut env = Env::default();
+/// env.vars.insert("MYTOOL_COLOR".into(), "green".into());
+///
+/// let color = stated_with::<Paint, Color, _>(None, &TOOL, &env, |text| {
+///     Color::from_str(text, false)
+/// });
+/// assert_eq!(color.unwrap(), Some(Color::Green));
+/// ```
+///
+/// # Errors
+///
+/// [`FlagError`] when the variable is not UTF-8 or `parse` refuses it.
+pub fn stated_with<F: EnvFlag, V, E>(
+    given: Option<V>,
+    tool: &ToolInfo,
+    env: &Env,
+    parse: impl FnOnce(&str) -> Result<V, E>,
+) -> Result<Option<V>, FlagError>
+where
+    E: Into<Box<dyn Error + Send + Sync>>,
+{
     if given.is_some() {
         return Ok(given);
     }
@@ -116,13 +166,13 @@ where
     let Some(text) = raw.to_str() else {
         return Err(FlagError::new(variable, FlagCause::NotUtf8));
     };
-    match text.parse::<V>() {
+    match parse(text) {
         Ok(value) => Ok(Some(value)),
         Err(source) => Err(FlagError::new(
             variable,
             FlagCause::BadValue {
                 value: text.to_owned(),
-                source: Box::new(source),
+                source: source.into(),
             },
         )),
     }

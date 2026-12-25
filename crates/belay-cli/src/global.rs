@@ -61,16 +61,26 @@ impl<T: GlobalFlags> SharedArgs<T> {
 
 /// Declares `GlobalArgs`, the shared flags of one tool.
 ///
-/// The first argument is the prefix of the tool's environment variables.
-/// `human` is the tool's name for the human side. Without it, `--role`,
-/// `--author` and `--session` are absent. The macro also declares the marker
-/// type `GlobalTool`, so a module can invoke it once.
+/// The argument is the tool's [`ToolInfo`](belay_core::ToolInfo) constant, the
+/// one given to [`Cli::parse`](crate::Cli::parse), so that the flags and the
+/// variables belay reads cannot disagree. For a tool without a
+/// [`human_role`](belay_core::ToolInfo::human_role), `--role`, `--author` and
+/// `--session` are absent. The macro also declares the marker type
+/// `GlobalTool`, so a module can invoke it once.
 ///
 /// ```
 /// use belay_cli::global_args;
+/// use belay_core::ToolInfo;
 /// use clap::Parser;
 ///
-/// global_args!("DEMO", human = "human");
+/// const TOOL: ToolInfo = ToolInfo {
+///     name: "demo",
+///     env_prefix: "DEMO",
+///     human_role: Some("human"),
+///     version: "0",
+/// };
+///
+/// global_args!(TOOL);
 ///
 /// #[derive(Parser)]
 /// struct Cli {
@@ -83,20 +93,13 @@ impl<T: GlobalFlags> SharedArgs<T> {
 /// ```
 #[macro_export]
 macro_rules! global_args {
-    ($prefix:literal $(, human = $human:literal)? $(,)?) => {
+    ($tool:expr $(,)?) => {
         #[derive(Debug, Clone, Copy)]
         pub struct GlobalTool;
 
         impl $crate::GlobalFlags for GlobalTool {
-            const ENV_PREFIX: &'static str = $prefix;
-            const HUMAN_ROLE: ::core::option::Option<&'static str> = {
-                // At most one name, as a list so that it can be empty.
-                let names: &[&str] = &[$($human)?];
-                match names {
-                    [name, ..] => ::core::option::Option::Some(*name),
-                    [] => ::core::option::Option::None,
-                }
-            };
+            const ENV_PREFIX: &'static str = $tool.env_prefix;
+            const HUMAN_ROLE: ::core::option::Option<&'static str> = $tool.human_role;
         }
 
         pub type GlobalArgs = $crate::SharedArgs<GlobalTool>;
@@ -234,7 +237,14 @@ impl<T: GlobalFlags> FromArgMatches for SharedArgs<T> {
 mod tests {
     use super::*;
 
-    crate::global_args!("BELAYT", human = "human");
+    const TOOL: belay_core::ToolInfo = belay_core::ToolInfo {
+        name: "belayt",
+        env_prefix: "BELAYT",
+        human_role: Some("human"),
+        version: "0",
+    };
+
+    crate::global_args!(TOOL);
 
     #[test]
     fn shared_flag_ids_are_the_generated_ones() {

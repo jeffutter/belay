@@ -9,7 +9,7 @@ use belay_skill::{Error, Generated, Skill, SkillCheck, SkillState};
 use clap::{ArgAction, ArgGroup, Args, CommandFactory, Parser, Subcommand, ValueEnum};
 use sha2::{Digest, Sha256};
 
-global_args!("SKILLT", human = "human");
+global_args!(TOOL);
 
 text_name!(Body, "body", "BODY", "Comment text", MIB);
 

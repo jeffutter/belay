@@ -10,7 +10,7 @@ use std::net::{IpAddr, Ipv4Addr};
 use std::os::unix::ffi::OsStringExt;
 use std::path::PathBuf;
 
-use belay_cli::{EnvFlag, env_flag, stated, variable};
+use belay_cli::{EnvFlag, env_flag, stated, stated_with, variable};
 use belay_core::{Categorize, Category, Env, ErrorBody, ToolInfo};
 use clap::{Arg, Command};
 
@@ -160,6 +160,31 @@ fn a_variable_that_is_not_utf8_is_refused() {
         ErrorBody::new(&error).message,
         "BELAYT_FLAG_URL: the value is not valid UTF-8"
     );
+    assert_eq!(error.category(), Category::Usage);
+}
+
+#[test]
+fn a_parser_of_the_tool_reads_the_variable() {
+    let parse = |text: &str| match text {
+        "on" => Ok(true),
+        _ => Err("say on".to_owned()),
+    };
+    let on = env(&[("BELAYT_FLAG_URL", "on")]);
+    assert_eq!(
+        stated_with::<Url, _, _>(None, &TOOL, &on, parse).unwrap(),
+        Some(true)
+    );
+    let off = env(&[("BELAYT_FLAG_URL", "off")]);
+    let error = stated_with::<Url, _, _>(None, &TOOL, &off, parse).unwrap_err();
+    assert_eq!(
+        ErrorBody::new(&error).message,
+        "BELAYT_FLAG_URL: the value \"off\" is not valid: say on"
+    );
+    let mut bytes = Env::default();
+    bytes
+        .vars
+        .insert("BELAYT_FLAG_URL".into(), OsString::from_vec(vec![0xff_u8]));
+    let error = stated_with::<Url, _, _>(None, &TOOL, &bytes, parse).unwrap_err();
     assert_eq!(error.category(), Category::Usage);
 }
 

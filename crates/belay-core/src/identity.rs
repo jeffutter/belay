@@ -110,6 +110,9 @@ pub enum RoleReason {
     Terminal,
     /// Nothing pointed either way.
     Default,
+    /// The command always runs as this role, whatever the caller said.
+    /// [`resolve`] never gives it.
+    Forced,
 }
 
 /// Who is acting.

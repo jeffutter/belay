@@ -12,15 +12,36 @@ use clap::parser::ValueSource;
 use clap::{Args, CommandFactory, FromArgMatches, Parser, Subcommand};
 
 mod with_human {
-    belay_cli::global_args!("BELAYT", human = "human");
+    const TOOL: belay_core::ToolInfo = belay_core::ToolInfo {
+        name: "belayt",
+        env_prefix: "BELAYT",
+        human_role: Some("human"),
+        version: "0",
+    };
+
+    belay_cli::global_args!(TOOL);
 }
 
 mod solo {
-    belay_cli::global_args!("BELAYT_SOLO");
+    const TOOL: belay_core::ToolInfo = belay_core::ToolInfo {
+        name: "belayt",
+        env_prefix: "BELAYT_SOLO",
+        human_role: None,
+        version: "0",
+    };
+
+    belay_cli::global_args!(TOOL);
 }
 
 mod reviewed {
-    belay_cli::global_args!("BELAYT_REVIEW", human = "reviewer",);
+    const TOOL: belay_core::ToolInfo = belay_core::ToolInfo {
+        name: "belayt",
+        env_prefix: "BELAYT_REVIEW",
+        human_role: Some("reviewer"),
+        version: "0",
+    };
+
+    belay_cli::global_args!(TOOL,);
 }
 
 text_name!(Note, "note", "NOTE", "Note text", MIB);

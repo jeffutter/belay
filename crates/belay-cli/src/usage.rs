@@ -47,8 +47,7 @@ fn apply(command: Command, built: &Command, path: &str) -> Command {
 /// positional, which `clap` then writes after it.
 fn is_misordered(command: &Command) -> bool {
     command.get_groups().any(|group| {
-        // `is_multiple` borrows mutably.
-        if !group.is_required_set() || group.clone().is_multiple() {
+        if !group.is_required_set() {
             return false;
         }
         let members = members(command, group);

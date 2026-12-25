@@ -4,8 +4,8 @@ use std::future::pending;
 use std::process::ExitCode;
 
 use belay_cli::{
-    Cli, CliError, Input, MIB, Parsed, PositionalText, args_from_process, env_from_process,
-    run_async, text_name,
+    Cli, CliError, Input, MIB, OptionalPositionalText, Parsed, PositionalText, TextArg,
+    TitlePositional, args_from_process, env_from_process, run_async, text_name,
 };
 use belay_core::{
     Categorize, Category, Progress as _, Render, Report, Status, Style, ToolInfo, Warning,
@@ -54,6 +54,32 @@ pub enum Command {
         id: String,
         #[command(flatten)]
         body: PositionalText<Body>,
+    },
+    /// Writes an optional text that follows an identifier
+    Amend {
+        id: String,
+        #[command(flatten)]
+        body: OptionalPositionalText<Body>,
+        #[arg(long, allow_hyphen_values = true)]
+        tag: Option<String>,
+    },
+    /// Writes a text that a flag gives for an identifier
+    Describe {
+        id: String,
+        #[command(flatten)]
+        body: TextArg<Body>,
+    },
+    /// Writes a title
+    Heading {
+        #[command(flatten)]
+        title: TitlePositional<Body>,
+    },
+    /// Takes positionals of the tool's own, with ids like those belay once
+    /// used for its texts
+    Own {
+        run_inline: std::path::PathBuf,
+        #[arg(allow_hyphen_values = true)]
+        note_inline: String,
     },
     /// Reports progress, then ends with a result
     Progress {
@@ -271,6 +297,22 @@ fn dispatch(cli: Cli, command: Command) -> ExitCode {
             let text = body.resolve(&mut input);
             cli.finish(text.map(|body| Json((id, body))))
         }
+        Command::Amend { id, body, .. } => {
+            let text = body.resolve(&mut Input::stdin());
+            cli.finish(text.map(|body| Json((id, body))))
+        }
+        Command::Describe { id, body } => {
+            let text = body.resolve(&mut Input::stdin());
+            cli.finish(text.map(|body| Json((id, body))))
+        }
+        Command::Heading { title } => {
+            let text = title.resolve(&mut Input::stdin());
+            cli.finish(text.map(Json))
+        }
+        Command::Own {
+            run_inline,
+            note_inline,
+        } => done(cli, Json((run_inline, note_inline))),
         Command::Raw => done(cli, Raw(b"raw\x00\xff".to_vec())),
         Command::Big => done(cli, big()),
         Command::BigAfterWait => {

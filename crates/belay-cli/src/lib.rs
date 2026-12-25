@@ -31,7 +31,7 @@ mod usage;
 pub use clap_complete::Shell;
 pub use completions::Completions;
 pub use contract::{Contract, ContractError, ContractReply, IndexEntry};
-pub use flag::{EnvFlag, FlagCause, FlagError, stated, variable};
+pub use flag::{EnvFlag, FlagCause, FlagError, stated, stated_with, variable};
 pub use global::{GlobalFlags, Globals, SharedArgs};
 pub use parse::{Cli, Parsed, args_from_process, env_from_process};
 pub use progress::CliProgress;

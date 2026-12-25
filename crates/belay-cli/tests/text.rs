@@ -818,7 +818,24 @@ fn each_type_reports_its_group_id() {
     assert_eq!(RepeatedText::<Body>::group_id().unwrap(), "body");
     assert_eq!(TitlePositional::<Body>::group_id().unwrap(), "body");
     assert_eq!(TitleFlag::<Body>::group_id().unwrap(), "body");
-    assert_eq!(ByteSource::<()>::group_id(), None);
+    assert_eq!(ByteSource::<()>::group_id().unwrap(), "byte_source");
+}
+
+/// `clap` panics while it builds a command that flattens an `Option` of a type
+/// without a group.
+#[test]
+fn an_optional_byte_source_builds_and_still_requires_its_path() {
+    #[derive(Debug, Parser)]
+    #[command(name = "tool")]
+    struct Optional {
+        #[command(flatten)]
+        source: Option<ByteSource>,
+    }
+
+    let parsed = Optional::try_parse_from(["tool", "f"]).unwrap();
+    assert_eq!(parsed.source.unwrap().path(), Path::new("f"));
+    let error = Optional::try_parse_from(["tool"]).unwrap_err();
+    assert_eq!(error.kind(), ErrorKind::MissingRequiredArgument);
 }
 
 #[test]
@@ -840,7 +857,7 @@ fn help_comes_from_the_name() {
 }
 
 #[test]
-fn byte_source_is_a_required_path_with_no_group() {
+fn byte_source_is_a_required_path() {
     let command = subcommand("submit");
     let path = command
         .get_arguments()
@@ -852,12 +869,7 @@ fn byte_source_is_a_required_path_with_no_group() {
     assert_eq!(path.get_value_names().unwrap(), ["PATH"]);
     assert_eq!(
         path.get_help().unwrap().to_string(),
-        "File, directory (html Bundle) or `-` for stdin"
-    );
-    assert!(
-        !command
-            .get_groups()
-            .any(|g| g.get_args().any(|id| id == "path"))
+        "File, directory or `-` for stdin"
     );
 }
 
@@ -947,6 +959,8 @@ fn the_repeated_group_accepts_mixed_multiple_values() {
     );
 }
 
+/// The types as `clap` arguments. `Cli::parse` further refuses a positional one
+/// that looks like a long flag, which `tests/parse.rs` covers.
 #[test]
 fn every_text_form_accepts_hyphen_leading_values() {
     for value in ["-x", "--unknown", "- a list item", "--"] {
@@ -1129,6 +1143,27 @@ fn a_usage_line_that_is_in_order_is_left_to_clap() {
     assert_eq!(
         usage_line(Cli::command(), &["answer", "--help"]),
         "Usage: tool answer [OPTIONS] <ID> [TEXT]"
+    );
+}
+
+#[test]
+fn a_usage_line_lists_a_required_group_of_several_in_typed_order() {
+    #[derive(Debug, Parser)]
+    #[command(name = "tool")]
+    enum Several {
+        #[command(group = clap::ArgGroup::new("targets").required(true).multiple(true))]
+        Multi {
+            id: String,
+            #[arg(group = "targets")]
+            target: Option<String>,
+            #[arg(long, group = "targets")]
+            all: Option<String>,
+        },
+    }
+
+    assert_eq!(
+        usage_line(Several::command(), &["multi", "--help"]),
+        "Usage: tool multi <ID> <TARGET|--all <ALL>>"
     );
 }
 

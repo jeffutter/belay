@@ -207,8 +207,12 @@ fn a_forced_role_beats_the_flag_the_variable_and_a_marker() {
     let env = [("BELAYTT_ROLE", "agent"), ("CLAUDECODE", "1")];
     let caller = run(TOOL, &["caller-as-human", "--role", "agent"], &env).out_json();
     assert_eq!(caller["role"], "human");
-    assert_eq!(caller["role_reason"], "flag");
+    assert_eq!(caller["role_reason"], "forced");
     assert_eq!(caller["author"], "human");
+
+    // Nobody passed a flag.
+    let caller = run(TOOL, &["caller-as-human"], &[]).out_json();
+    assert_eq!(caller["role_reason"], "forced");
 }
 
 #[test]
@@ -231,4 +235,102 @@ fn usage_lines_list_positionals_in_typed_order() {
     assert!(message.contains(typed), "{message}");
     let note = tool(&["note", "BEL-1", "text"]);
     assert_eq!(note.out_json(), json!(["BEL-1", "text"]));
+}
+
+#[test]
+fn a_positional_text_that_looks_like_a_flag_is_refused() {
+    for args in [
+        &["note", "BEL-1", "--jsno"][..],
+        &["note", "BEL-1", "--bas=2"],
+        &["amend", "BEL-1", "--body-fil=x"],
+        &["heading", "--jsno"],
+    ] {
+        let flag = args.iter().find(|arg| arg.starts_with("--")).unwrap();
+        let message = tool(args).json_usage();
+        assert!(message.contains(&format!("'{flag}'")), "{message}");
+        assert!(message.contains("'--'"), "{message}");
+        assert!(!message.contains("\n\n\n"), "{message:?}");
+    }
+}
+
+#[test]
+fn a_positional_of_the_tools_own_is_not_judged_as_a_text() {
+    let run = tool(&["own", "a/path", "--not-a-text"]);
+    assert_eq!(
+        run.out_json(),
+        json!(["a/path", "--not-a-text"]),
+        "{}",
+        run.stderr
+    );
+}
+
+#[test]
+fn a_flag_shaped_text_is_text_after_two_dashes() {
+    for (args, expected) in [
+        (
+            &["note", "BEL-1", "--", "--jsno"][..],
+            json!(["BEL-1", "--jsno"]),
+        ),
+        (
+            &["note", "--", "BEL-1", "--a=b c"],
+            json!(["BEL-1", "--a=b c"]),
+        ),
+        (
+            &["amend", "BEL-1", "--", "--jsno"],
+            json!(["BEL-1", "--jsno"]),
+        ),
+        (&["heading", "--", "--jsno"], json!("--jsno")),
+    ] {
+        let run = tool(args);
+        assert_eq!(run.out_json(), expected, "{args:?}: {}", run.stderr);
+    }
+}
+
+#[test]
+fn other_hyphen_leading_positional_text_needs_no_escape() {
+    for text in [
+        "- item",
+        "-x",
+        "---",
+        "--- a rule",
+        "-- aside",
+        "--force is broken",
+    ] {
+        let run = tool(&["note", "BEL-1", text]);
+        assert_eq!(run.out_json(), json!(["BEL-1", text]), "{}", run.stderr);
+    }
+}
+
+#[test]
+fn the_value_of_an_option_does_not_set_the_error_format() {
+    // Each call lacks the identifier.
+    for args in [
+        &["describe", "--body", "--text"][..],
+        &["describe", "--body", "--", "--json", "--bogus"],
+    ] {
+        tool(args).json_usage();
+    }
+    for args in [
+        &["--text", "describe", "--body", "--json"][..],
+        &["describe", "--body", "--", "--text", "--bogus"],
+        &["describe", "--body=--json", "--text"],
+        &["--db", "d", "describe", "--text", "--body", "x"],
+    ] {
+        tool(args).text_usage();
+    }
+}
+
+#[test]
+fn a_value_of_two_dashes_does_not_start_the_escaped_arguments() {
+    let message = tool(&["amend", "BEL-1", "--tag", "--", "--jsno"]).json_usage();
+    assert!(message.contains("--jsno"), "{message}");
+}
+
+#[test]
+fn help_on_a_pipe_is_plain_when_color_is_forced() {
+    for args in [&["--help"][..], &["help", "note"], &["--version"]] {
+        let run = run(TOOL, args, &[("CLICOLOR_FORCE", "1")]);
+        assert_eq!(run.status, Some(0), "{args:?}: {}", run.stderr);
+        assert!(!run.out().contains('\x1b'), "{args:?}: {:?}", run.out());
+    }
 }

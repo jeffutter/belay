@@ -98,6 +98,8 @@ Roles guard against mistakes. They are not a security boundary: any caller can p
 
 A `<PREFIX>_ROLE` with any other value is a `usage` error, even when `--role` is given.
 
+A command that always runs as one role, such as a server that only humans use, takes that role whatever the list says, and records the reason as `forced`.
+
 **Author** is the first of `--author`, `<PREFIX>_AUTHOR` and the name of the role.
 
 **Session** is the first of `--session`, `<PREFIX>_SESSION` and `CLAUDE_CODE_SESSION_ID`. It may be absent. belay records whether the session was named for this tool, by the flag or by the tool's variable.
@@ -116,7 +118,7 @@ The format is `json` or `text`, the first of:
 4. `text`, if the stream is a terminal
 5. `json`
 
-The role plays no part. The stream in step 4 is standard output for results and standard error for errors, so the two can differ. When the command line does not parse, or the format or identity cannot be worked out, the error follows the same order using standard error, and falls back to JSON if the format itself cannot be decided.
+The role plays no part. The stream in step 4 is standard output for results and standard error for errors, so the two can differ. When the command line does not parse, or the format or identity cannot be worked out, the error follows the same order using standard error, and falls back to JSON if the format itself cannot be decided. `--json` and `--text` then count where they stand as flags, not as the value of one, as in `--<field> --text`. On a command line that does not parse, this is a best effort.
 
 ## Shared flags
 
@@ -137,6 +139,7 @@ A long text argument takes its value from the command line, from a file or from 
 | Title | positional, or `--<field>`. No file flag |
 
 * The value `-`, inline or as the path of a file flag, reads standard input.
+* A positional text that looks like a long flag, `--word` or `--word=...`, is a `usage` error unless it follows `--`, so that a mistyped flag is not stored as the text. Every flag then comes before the `--`. Other text that starts with a hyphen, such as `- item`, `-x`, `-` or `---`, needs no `--`, and neither does the value of a flag, as in `--<field> --word`.
 * Standard input can be read once in a call. A second argument that asks for it is a `usage` error.
 * Reading standard input from a terminal is refused with a `usage` error.
 * From standard input or a file, one final newline (`\n` or `\r\n`) comes off the end. The rest of the text arrives unchanged.
@@ -175,6 +178,20 @@ The database path is the first of:
 
 An empty variable counts as unset, and `--db ''` is a `usage` error. If none of the four applies, the error is `storage`. A path from `--db` or a variable is used as given, and may hold bytes that are not UTF-8. A result that shows such a path replaces those bytes with U+FFFD, so the shown path cannot be passed back. A relative `XDG_DATA_HOME` or `HOME` is ignored, as the XDG Base Directory specification says, and the next source applies.
 
+### Opening for writing
+
+* The directory and the database are created if needed.
+* A database with a schema newer than the program supports is refused with a `storage` error before anything is written.
+* The connection waits 5 seconds for a locked database, then fails with `busy`. It uses WAL mode and enforces foreign keys. Where SQLite cannot use WAL, such as through a VFS without shared memory, the open still succeeds in the old journal mode: readers and writers then block each other.
+* A symlink to the database file is followed, so every path to one database shares its lock. Hard links to a database are not supported.
+* An upgrade, and the switch of a database that is not yet in WAL mode, holds an exclusive lock on `<db>.migrate.lock`, `<db>` being the file after links. Another process waits up to 30 seconds for it, then fails with `busy`. The lock file stays afterwards. A database that is current and in WAL mode is opened without the lock.
+* The steps that have not run yet execute in one transaction. Foreign keys are checked after the last step. If a step fails or a row breaks a foreign key, nothing is upgraded. A failing step is named by its number in the error. For rows that already break a foreign key, the error gives their number, lists up to the first 10 and says how to see them all. When only the upgrade would break rows, the error says that a migration step is at fault.
+* A write runs in a transaction that takes the write lock before its first statement.
+
+### Opening for reading
+
+A read-only open doesn't change the database. It won't create a missing one or migrate an existing one. Older schemas open as they are, and newer ones are refused. SQLite may still create the `-wal` and `-shm` files beside it, so the directory of the database must be writable unless another connection has made them already; otherwise the error is `storage` and says so. A tool's diagnostics use read-only access and report a database as missing, behind or newer than supported.
+
 ## Config file and cache directory
 
 The config file path is the first of:
@@ -192,25 +209,11 @@ The cache directory is the first of:
 
 belay does not add a shared `--config` flag: it would reserve the name in every tool, so a tool that has its own `--config` passes it to `config_path`. The cache directory has no flag. These rules hold for both, and for the database:
 
-* An empty variable, and an empty flag value, count as unset.
+* An empty variable counts as unset. So does an empty flag value that a tool passes to `config_path` or `resolve_path`, but a flag that takes a path refuses an empty one as a `usage` error before that, as `--db ''` does.
 * A relative path in `XDG_CONFIG_HOME`, `XDG_CACHE_HOME`, `XDG_DATA_HOME` or `HOME` is ignored, and the next source applies. A path from a flag or a `<PREFIX>_` variable is used as given, relative or not, and may hold bytes that are not UTF-8.
 * If no source applies, the error is `storage`. The resolvers only compute a path; nothing is created or read.
 
 `Diagnostics` shows the two as `config` and `cache`, so those are reserved keys.
-
-### Opening for writing
-
-* The directory and the database are created if needed.
-* A database with a schema newer than the program supports is refused with a `storage` error before anything is written.
-* The connection waits 5 seconds for a locked database, then fails with `busy`. It uses WAL mode and enforces foreign keys. Where SQLite cannot use WAL, such as through a VFS without shared memory, the open still succeeds in the old journal mode: readers and writers then block each other.
-* A symlink to the database file is followed, so every path to one database shares its lock. Hard links to a database are not supported.
-* An upgrade, and the switch of a database that is not yet in WAL mode, holds an exclusive lock on `<db>.migrate.lock`, `<db>` being the file after links. Another process waits up to 30 seconds for it, then fails with `busy`. The lock file stays afterwards. A database that is current and in WAL mode is opened without the lock.
-* The steps that have not run yet execute in one transaction. Foreign keys are checked after the last step. If a step fails or a row breaks a foreign key, nothing is upgraded. A failing step is named by its number in the error. For rows that already break a foreign key, the error gives their number, lists up to the first 10 and says how to see them all. When only the upgrade would break rows, the error says that a migration step is at fault.
-* A write runs in a transaction that takes the write lock before its first statement.
-
-### Opening for reading
-
-A read-only open doesn't change the database. It won't create a missing one or migrate an existing one. Older schemas open as they are, and newer ones are refused. SQLite may still create the `-wal` and `-shm` files beside it, so the directory of the database must be writable unless another connection has made them already; otherwise the error is `storage` and says so. A tool's diagnostics use read-only access and report a database as missing, behind or newer than supported.
 
 ## Git scope
 
@@ -289,4 +292,4 @@ A tool prints its shell completions with `completions <shell>`, where `<shell>` 
 
 ## Schemas and docs
 
-A tool whose contracts are too large or too precise for its skill (the shape of an input file, the JSON a command prints, the rules of an authoring format) offers `schema [NAME]` and `docs [TOPIC]`. They are ordinary `local` commands that are not `hidden_from_skill`, so the generated skill reference lists them and an agent reads them instead of guessing. With a name, `schema` prints that schema and `docs` prints that topic's prose. A schema is JSON (printed pretty) or text, such as a TypeScript declaration file or a grammar. Either kind of schema, and a doc topic, is written unchanged in both formats: `--json` does not wrap or quote a text schema, so it can be redirected into a file such as `scene.d.ts`. With no name, each prints an index: in the JSON format an array of `{name, summary}`, in the text format one `name  summary` line each. A name that is not registered is a usage error, exit 2, whose message lists the valid names. They need no database or directory.
+A tool whose contracts are too large or too precise for its skill (the shape of an input file, the JSON a command prints, the rules of an authoring format) offers `schema [NAME]` and `docs [TOPIC]`. They are ordinary `local` commands that are not `hidden_from_skill`, so the generated skill reference lists them and an agent reads them instead of guessing. With a name, `schema` prints that schema and `docs` prints that topic's prose. A schema is JSON (printed pretty) or text, such as a TypeScript declaration file or a grammar. Either kind of schema, and a doc topic, is written the same in both formats, with a final newline added if it has none: `--json` does not wrap or quote a text schema, so it can be redirected into a file such as `scene.d.ts`. With no name, each prints an index: in the JSON format an array of `{name, summary}`, in the text format one line each: the name, padded with spaces to the longest name, two more spaces and the summary. A name that is not registered is a usage error, exit 2, whose message lists the valid names. They need no database or directory.

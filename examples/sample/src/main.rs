@@ -36,7 +36,7 @@ pub(crate) const TOOL: ToolInfo = ToolInfo {
 /// How long the server waits after a failed `accept`.
 const ACCEPT_RETRY: Duration = Duration::from_millis(100);
 
-belay_cli::global_args!("SAMPLE", human = "human");
+belay_cli::global_args!(TOOL);
 
 // The port `serve` listens on also comes from `SAMPLE_PORT`.
 belay_cli::env_flag!(Port, "port", "PORT");

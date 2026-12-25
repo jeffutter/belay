@@ -6,9 +6,16 @@
 //! `clap` values until then, so parsing never touches the file system or
 //! standard input, and the input rules live here once.
 //!
+//! A positional text that looks like a long flag, `--word` or `--word=...`, is
+//! a mistyped flag far more often than a text. [`Cli::parse`](crate::Cli::parse)
+//! refuses it unless it follows `--`. Other text that starts with a hyphen, such
+//! as `- item`, `-x` or `---`, needs no `--`. A `clap` parser used without
+//! [`Cli`](crate::Cli) does not make this check.
+//!
 //! Each type registers an argument group whose id is [`TextName::NAME`], which
 //! a sibling argument can name, as in `conflicts_with = "answer"`.
 
+use std::ffi::OsString;
 use std::fs::File;
 use std::io::{self, IsTerminal, Read};
 use std::marker::PhantomData;
@@ -16,7 +23,9 @@ use std::path::{Path, PathBuf};
 
 use belay_core::{Categorize, Category};
 use clap::{
-    Arg, ArgAction, ArgGroup, ArgMatches, Args, Command, FromArgMatches, error::ErrorKind,
+    Arg, ArgAction, ArgGroup, ArgMatches, Args, Command, FromArgMatches,
+    builder::{StringValueParser, TypedValueParser},
+    error::ErrorKind,
     value_parser,
 };
 use thiserror::Error;
@@ -191,6 +200,11 @@ fn read_text(reader: impl Read, limit: u64) -> Result<String, TextCause> {
     String::from_utf8(bytes).map_err(|_| TextCause::NotUtf8)
 }
 
+/// An inline value as `clap` holds it. A type of its own, so that belay's
+/// arguments are told apart from a tool's, whatever their ids.
+#[derive(Debug, Clone)]
+struct InlineText(String);
+
 /// One occurrence of a text argument, as `clap` parsed it.
 #[derive(Debug, Clone)]
 enum Raw {
@@ -229,11 +243,68 @@ fn file_id<N: TextName>() -> String {
     format!("{}_file", N::NAME)
 }
 
+/// Whether `value` reads as a long flag: `--`, a name, then nothing or `=`.
+fn is_flag_shaped(value: &str) -> bool {
+    value.strip_prefix("--").is_some_and(|rest| {
+        let name = rest.split_once('=').map_or(rest, |(name, _)| name);
+        name.starts_with(char::is_alphanumeric)
+            && name
+                .chars()
+                .all(|c| c.is_alphanumeric() || c == '-' || c == '_')
+    })
+}
+
+/// Refuses a positional text that looks like a long flag and did not follow
+/// `--`. `clap` takes an unknown flag as the value of a positional that allows
+/// hyphens, so a mistyped flag would be stored as the text.
+///
+/// `escaped` holds the arguments after `--`, and `matches` those of `command`.
+/// `clap` does not say which values followed `--`, so each value is looked up
+/// there, and found only once.
+pub(crate) fn check_positional_text(
+    command: &mut Command,
+    matches: &ArgMatches,
+    escaped: &mut Vec<OsString>,
+) -> Result<(), clap::Error> {
+    let refused = command
+        .get_arguments()
+        .filter(|arg| arg.is_positional())
+        // Another type, so not one of belay's texts.
+        .filter_map(|arg| {
+            let value = matches.try_get_one::<InlineText>(arg.get_id().as_str());
+            value.ok().flatten().map(|text| &text.0)
+        })
+        .filter(|value| is_flag_shaped(value))
+        .find(
+            |value| match escaped.iter().position(|arg| arg == value.as_str()) {
+                Some(index) => {
+                    escaped.swap_remove(index);
+                    false
+                }
+                None => true,
+            },
+        );
+    if let Some(value) = refused {
+        let message = format!(
+            "unexpected argument '{value}' found\n\n  \
+             tip: to pass '{value}' as text, put it after '--' and every flag"
+        );
+        return Err(clap::Error::raw(ErrorKind::UnknownArgument, message).format(command));
+    }
+    if let Some((name, matches)) = matches.subcommand()
+        && let Some(command) = command.find_subcommand_mut(name)
+    {
+        check_positional_text(command, matches, escaped)?;
+    }
+    Ok(())
+}
+
 /// The inline value as a positional. A flag adds `long` to it.
 fn positional_arg<N: TextName>() -> Arg {
     Arg::new(inline_id::<N>())
         .value_name(N::VALUE_NAME)
         .help(N::HELP)
+        .value_parser(StringValueParser::new().map(InlineText))
         .allow_hyphen_values(true)
 }
 
@@ -256,9 +327,8 @@ fn file_arg<N: TextName>() -> Arg {
 
 fn inline_value<N: TextName>(matches: &ArgMatches) -> Option<Raw> {
     matches
-        .get_one::<String>(&inline_id::<N>())
-        .cloned()
-        .map(Raw::Inline)
+        .get_one::<InlineText>(&inline_id::<N>())
+        .map(|text| Raw::Inline(text.0.clone()))
 }
 
 /// The value of whichever argument of a flag-and-file pair was given. The
@@ -408,6 +478,10 @@ impl<N: TextName> Shape for TextArg<N> {
 }
 
 /// Required text: a positional or `--<name>-file`.
+///
+/// Declare it after every other positional, so at most one of these types in a
+/// command. `--<name>-file` does not fill the positional's place: a word meant
+/// for a later positional goes to this one, and the call fails as a conflict.
 #[derive(Debug, Clone)]
 pub struct PositionalText<N: TextName> {
     value: Raw,
@@ -440,6 +514,10 @@ impl<N: TextName> Shape for PositionalText<N> {
 }
 
 /// Optional text: a positional or `--<name>-file`.
+///
+/// Declare it after every other positional, so at most one of these types in a
+/// command. `--<name>-file` does not fill the positional's place: a word meant
+/// for a later positional goes to this one, and the call fails as a conflict.
 #[derive(Debug, Clone)]
 pub struct OptionalPositionalText<N: TextName> {
     value: Option<Raw>,
@@ -518,7 +596,8 @@ impl<N: TextName> Shape for RepeatedText<N> {
     }
 
     fn present(matches: &ArgMatches) -> Option<Self> {
-        let mut values: Vec<_> = indexed(matches, &inline_id::<N>(), Raw::Inline)
+        let inline = |text: InlineText| Raw::Inline(text.0);
+        let mut values: Vec<_> = indexed(matches, &inline_id::<N>(), inline)
             .chain(indexed(matches, &file_id::<N>(), Raw::File))
             .collect();
         values.sort_by_key(|&(index, _)| index);
@@ -607,7 +686,7 @@ impl<N: TextName> Shape for TitleFlag<N> {
 pub trait SourceHelp {
     /// The help shown under `PATH`. The default suits a file or standard input
     /// read as bytes, and a directory of them.
-    const HELP: &'static str = "File, directory (html Bundle) or `-` for stdin";
+    const HELP: &'static str = "File, directory or `-` for stdin";
 }
 
 /// A tool that says nothing about the help of its [`ByteSource`], which shows
@@ -652,6 +731,10 @@ macro_rules! source_help {
 /// `H` states the help the argument shows; the default is the plain sentence.
 /// Unlike the text types, this one takes no [`TextName`]: the argument is always
 /// `PATH`, and `resolve` takes the limit as an argument.
+///
+/// Its argument group, `byte_source`, lets a command flatten an
+/// `Option<ByteSource>`. That does not make `PATH` optional: `clap` still
+/// requires it, as it does for any required argument of a flattened `Option`.
 #[derive(Debug, Clone)]
 pub struct ByteSource<H: SourceHelp = ()> {
     path: PathBuf,
@@ -671,6 +754,7 @@ pub enum Source {
 
 impl<H: SourceHelp> ByteSource<H> {
     const ID: &'static str = "path";
+    const GROUP: &'static str = "byte_source";
 
     /// Whether the path is `-`, so that [`resolve`](Self::resolve) would read
     /// standard input. Asking costs nothing, whereas resolving reads the whole
@@ -708,12 +792,20 @@ impl<H: SourceHelp> ByteSource<H> {
 }
 
 impl<H: SourceHelp> Args for ByteSource<H> {
+    fn group_id() -> Option<clap::Id> {
+        Some(clap::Id::from(Self::GROUP))
+    }
+
     fn augment_args(command: Command) -> Command {
-        command.arg(Self::arg().required(true))
+        command
+            .arg(Self::arg().required(true))
+            .group(ArgGroup::new(Self::GROUP).arg(Self::ID))
     }
 
     fn augment_args_for_update(command: Command) -> Command {
-        command.arg(Self::arg())
+        command
+            .arg(Self::arg())
+            .group(ArgGroup::new(Self::GROUP).arg(Self::ID))
     }
 }
 
