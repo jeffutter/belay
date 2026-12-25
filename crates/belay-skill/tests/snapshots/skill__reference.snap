@@ -10,6 +10,8 @@ Pass long or Markdown text through standard input with a quoted heredoc, so the 
 
 Only one argument per call can read standard input. For several long fields, write each to a file and pass its `--<field>-file` flag.
 
+Results and errors are JSON for an agent, and whenever output is not a terminal. `--text` or `SKILLT_FORMAT=text` asks for text.
+
 Global flags, accepted by every command:
 
 - `--db <DB>`: Database file (`SKILLT_DB`)
@@ -19,7 +21,7 @@ Global flags, accepted by every command:
 - `--author <AUTHOR>`: Author name; defaults to the role name (`SKILLT_AUTHOR`)
 - `--session <SESSION>`: Session label; falls back to CLAUDE_CODE_SESSION_ID (`SKILLT_SESSION`)
 
-### `demo list [QUERY] [OPTIONS]`
+### `demo list [OPTIONS] [QUERY]`
 
 List tickets
 

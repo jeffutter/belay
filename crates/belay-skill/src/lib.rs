@@ -37,7 +37,8 @@ pub struct Skill<'a> {
     /// The record of each command of `command`.
     pub specs: Vec<CommandSpec>,
     /// For an exit status, advice that replaces the one of
-    /// [`EXIT_TABLE`](belay_core::EXIT_TABLE).
+    /// [`EXIT_TABLE`](belay_core::EXIT_TABLE). It is written in one cell of a
+    /// table: a `|` is escaped and a line break becomes a space.
     pub advice: &'a [(u8, &'a str)],
 }
 
@@ -158,6 +159,8 @@ pub enum Error {
     UnterminatedSlot,
     #[error("the slot name {0} is built in")]
     ReservedSlot(String),
+    #[error("the slot {0} is given twice")]
+    DuplicateSlot(String),
     #[error("the skill description must be one line")]
     Description,
     #[error("advice names exit code {0}, which has no row")]
@@ -180,6 +183,7 @@ impl Categorize for Error {
             | Self::UnusedSlot(_)
             | Self::UnterminatedSlot
             | Self::ReservedSlot(_)
+            | Self::DuplicateSlot(_)
             | Self::Description
             | Self::UnknownExit(_)
             | Self::MissingRecord(_) => Category::Failure,

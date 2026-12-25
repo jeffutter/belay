@@ -3,10 +3,12 @@
 use std::panic::{AssertUnwindSafe, catch_unwind};
 
 use belay_cli::{MIB, PositionalText, global_args, text_name};
-use belay_core::{Categorize, Category, ErrorBody, Render, Report, Specs, Status, Style, ToolInfo};
+use belay_core::{
+    Categorize, Category, ErrorBody, Render, Report, RolesAllowed, Specs, Status, Style, ToolInfo,
+};
 use belay_skill::testing::assert_prose_parses;
 use belay_skill::{Error, Generated, Skill, SkillCheck, SkillState};
-use clap::{ArgAction, ArgGroup, Args, CommandFactory, Parser, Subcommand, ValueEnum};
+use clap::{Arg, ArgAction, ArgGroup, Args, CommandFactory, Parser, Subcommand, ValueEnum};
 use sha2::{Digest, Sha256};
 
 global_args!(TOOL);
@@ -250,6 +252,47 @@ fn advice_replaces_the_default_of_its_row() {
 }
 
 #[test]
+fn the_reference_says_what_format_an_agent_gets() {
+    let file = generated(&skill(BUILT_INS, &[]));
+    assert!(
+        file.contains(
+            "Results and errors are JSON for an agent, and whenever output is not a terminal. \
+             `--text` or `SKILLT_FORMAT=text` asks for text.\n\nGlobal flags"
+        ),
+        "{file}"
+    );
+}
+
+#[test]
+fn a_command_of_one_role_says_so() {
+    let tool = ToolInfo {
+        human_role: Some("operator"),
+        ..TOOL
+    };
+    for (roles, sentence) in [
+        (
+            RolesAllowed::HumanOnly,
+            "Only the operator role may run this.",
+        ),
+        (RolesAllowed::AgentOnly, "Only the agent role may run this."),
+    ] {
+        let mut skill = skill(BUILT_INS, &[]);
+        skill.tool = &tool;
+        for spec in &mut skill.specs {
+            if spec.path == ["show"] {
+                spec.roles = roles;
+            }
+        }
+        let file = generated(&skill);
+        assert!(
+            file.contains(&format!("\n\nShow tickets\n\n{sentence}\n\n- `<IDS>`")),
+            "{file}"
+        );
+        assert_eq!(file.matches("role may run this").count(), 1, "{file}");
+    }
+}
+
+#[test]
 fn a_text_positional_is_written_after_the_id() {
     let file = generated(&skill(BUILT_INS, &[]));
     assert!(
@@ -263,8 +306,8 @@ fn an_optional_group_has_square_brackets() {
     let mut skill = skill(BUILT_INS, &[]);
     skill.command = clap::Command::new("demo").subcommand(
         clap::Command::new("list")
-            .arg(clap::Arg::new("query"))
-            .arg(clap::Arg::new("file").short('f'))
+            .arg(Arg::new("query"))
+            .arg(Arg::new("file").short('f'))
             .group(ArgGroup::new("source").args(["query", "file"])),
     );
     let file = generated(&skill);
@@ -274,6 +317,228 @@ fn an_optional_group_has_square_brackets() {
         "{file}"
     );
     assert!(!file.contains("Global flags"), "{file}");
+}
+
+/// For each shape of a command: its heading, and calls typed from that heading
+/// from left to right, each of which the same command must parse.
+#[test]
+fn a_call_typed_from_a_heading_parses() {
+    let flag = |name: &'static str| Arg::new(name).long(name);
+    let value = |name: &'static str, value: &'static str| flag(name).value_name(value);
+    let name = || Arg::new("name").value_name("NAME").required(true);
+    let cmd = || Arg::new("cmd").value_name("CMD").action(ArgAction::Append);
+    let run = || clap::Command::new("run");
+    let shapes: [(clap::Command, &str, &[&str]); 21] = [
+        (
+            run().arg(name()).arg(value("base", "REV").required(true)),
+            "demo run --base <REV> <NAME>",
+            &["demo run --base 1 plan"],
+        ),
+        (
+            run()
+                .arg(cmd().last(true))
+                .arg(flag("fast").action(ArgAction::SetTrue)),
+            "demo run [OPTIONS] [-- <CMD>...]",
+            &["demo run --fast -- ls -l"],
+        ),
+        (
+            run().arg(cmd().last(true).required(true)),
+            "demo run [OPTIONS] -- <CMD>...",
+            &["demo run --json -- ls --all"],
+        ),
+        (
+            run()
+                .arg(cmd().trailing_var_arg(true).allow_hyphen_values(true))
+                .arg(flag("fast").action(ArgAction::SetTrue)),
+            "demo run [OPTIONS] [CMD]...",
+            &["demo run --fast ls --color"],
+        ),
+        (
+            run().arg(value("when", "WHEN").require_equals(true).required(true)),
+            "demo run --when=<WHEN>",
+            &["demo run --when=now"],
+        ),
+        (
+            run().arg(
+                value("when", "WHEN")
+                    .require_equals(true)
+                    .num_args(0..=1)
+                    .required(true),
+            ),
+            "demo run --when[=<WHEN>]",
+            &["demo run --when=now"],
+        ),
+        (
+            run()
+                .arg(name())
+                .arg(value("color", "WHEN").num_args(0..=1).required(true)),
+            "demo run <NAME> --color [<WHEN>]",
+            &["demo run plan --color never"],
+        ),
+        (
+            run()
+                .arg(value("pt", "X").num_args(2).required(true))
+                .arg(name()),
+            "demo run --pt <X> <X> <NAME>",
+            &["demo run --pt 1 2 plan"],
+        ),
+        (
+            run().arg(flag("pt").value_names(["X", "Y"]).required(true)),
+            "demo run --pt <X> <Y>",
+            &["demo run --pt 1 2"],
+        ),
+        (
+            run()
+                .arg(name())
+                .arg(value("tag", "TAG").num_args(1..).required(true)),
+            "demo run <NAME> --tag <TAG>...",
+            &["demo run plan --tag a b"],
+        ),
+        (
+            run().arg(
+                Arg::new("pair")
+                    .value_names(["KEY", "VALUE"])
+                    .required(true),
+            ),
+            "demo run <KEY> <VALUE>",
+            &["demo run k v"],
+        ),
+        (
+            run()
+                .arg(name())
+                .arg(value("before", "ID"))
+                .arg(value("after", "ID"))
+                .group(
+                    ArgGroup::new("place")
+                        .required(true)
+                        .args(["before", "after"]),
+                ),
+            "demo run <--before <ID>|--after <ID>> <NAME>",
+            &["demo run --after 2 plan"],
+        ),
+        (
+            run()
+                .arg(flag("a").action(ArgAction::SetTrue))
+                .arg(flag("b").action(ArgAction::SetTrue))
+                .group(
+                    ArgGroup::new("some")
+                        .required(true)
+                        .multiple(true)
+                        .args(["a", "b"]),
+                ),
+            "demo run <--a|--b>",
+            &["demo run --b"],
+        ),
+        (
+            run()
+                .arg(name())
+                .arg(Arg::new("body"))
+                .arg(value("file", "PATH"))
+                .arg(value("base", "REV").required(true))
+                .group(ArgGroup::new("text").required(true).args(["body", "file"])),
+            "demo run --base <REV> <NAME> <BODY|--file <PATH>>",
+            &["demo run --base 1 plan --file -"],
+        ),
+        (
+            // An optional member does not stand for its required group.
+            run()
+                .arg(Arg::new("body"))
+                .arg(value("file", "PATH"))
+                .group(
+                    ArgGroup::new("text")
+                        .required(true)
+                        .multiple(true)
+                        .args(["body", "file"]),
+                ),
+            "demo run <BODY|--file <PATH>>",
+            &["demo run hi"],
+        ),
+        (
+            run()
+                .arg(Arg::new("cmd").num_args(1..).last(true))
+                .arg(value("file", "PATH"))
+                .group(ArgGroup::new("what").required(true).args(["cmd", "file"])),
+            "demo run [OPTIONS] <-- CMD...|--file <PATH>>",
+            &["demo run -- ls -l"],
+        ),
+        (
+            run()
+                .arg(name())
+                .arg(value("tag", "TAG").num_args(1..))
+                .arg(flag("every").action(ArgAction::SetTrue))
+                .group(ArgGroup::new("which").required(true).args(["tag", "every"])),
+            "demo run <NAME> <--tag <TAG>...|--every>",
+            &["demo run plan --tag a b"],
+        ),
+        (
+            // `clap` can skip the body only for the last positional, and only
+            // `--` keeps that from the open flag.
+            run()
+                .allow_missing_positional(true)
+                .arg(Arg::new("body"))
+                .arg(name())
+                .arg(value("tag", "TAG").num_args(1..))
+                .group(ArgGroup::new("what").required(true).args(["body", "tag"])),
+            "demo run [OPTIONS] <BODY|--tag <TAG>...> -- <NAME>",
+            &["demo run hi -- plan", "demo run --tag a b -- plan"],
+        ),
+        (
+            run()
+                .allow_missing_positional(true)
+                .arg(Arg::new("body"))
+                .arg(name().required(false))
+                .arg(value("tag", "TAG").num_args(1..))
+                .group(ArgGroup::new("what").required(true).args(["body", "tag"])),
+            "demo run [OPTIONS] <BODY|--tag <TAG>...> [-- <NAME>]",
+            &[
+                "demo run --tag a",
+                "demo run hi -- plan",
+                "demo run --tag a -- plan",
+            ],
+        ),
+        (
+            run()
+                .arg(name())
+                .arg(cmd().last(true).required(true))
+                .arg(value("tag", "TAG").num_args(1..).required(true)),
+            "demo run [OPTIONS] <NAME> --tag <TAG>... -- <CMD>...",
+            &["demo run plan --tag a b -- ls -l"],
+        ),
+        (
+            run()
+                .arg(name())
+                .arg(cmd().trailing_var_arg(true).required(true))
+                .arg(value("tag", "TAG").num_args(1..).required(true)),
+            "demo run [OPTIONS] <NAME> --tag <TAG>... -- <CMD>...",
+            &["demo run plan --tag a b -- ls -l"],
+        ),
+    ];
+    for (command, heading, calls) in shapes {
+        let command = clap::Command::new("demo")
+            .arg(flag("json").action(ArgAction::SetTrue).global(true))
+            .subcommand(command);
+        let mut skill = skill(BUILT_INS, &[]);
+        skill.command = command.clone();
+        skill.specs.push(belay_core::CommandSpec {
+            path: vec!["run"],
+            mcp: false,
+            roles: RolesAllowed::Any,
+            needs_dir: false,
+            writes: false,
+            in_skill: true,
+            local: false,
+        });
+        let file = generated(&skill);
+        assert!(
+            file.contains(&format!("### `{heading}`\n")),
+            "{heading}: {file}"
+        );
+        for call in calls {
+            if let Err(error) = command.clone().try_get_matches_from(call.split(' ')) {
+                panic!("`{call}`, typed from `{heading}`: {error}");
+            }
+        }
+    }
 }
 
 #[test]
@@ -313,6 +578,28 @@ fn an_unused_slot_is_an_error() {
             format!("the skill template does not use the slot {name}")
         );
     }
+}
+
+#[test]
+fn a_slot_given_twice_is_an_error() {
+    let slots = [("a", "one"), ("b", "two"), ("a", "three")];
+    let error = error(&skill("{{a}}{{b}}{{input}}{{reference}}", &slots));
+    assert!(
+        matches!(&error, Error::DuplicateSlot(slot) if slot == "a"),
+        "{error:?}"
+    );
+    assert_eq!(error.to_string(), "the slot a is given twice");
+}
+
+#[test]
+fn advice_stays_in_its_cell() {
+    let mut skill = skill(BUILT_INS, &[]);
+    skill.advice = &[(3, "Run `demo list | head`\nor `a \\| b`.\n")];
+    let file = generated(&skill);
+    assert!(
+        file.contains("| Run `demo list \\| head` or `a \\| b`. |\n| 4 |"),
+        "{file}"
+    );
 }
 
 #[test]
@@ -554,9 +841,135 @@ fn prose_joins_continued_lines() {
 }
 
 #[test]
+fn prose_checks_each_command_of_a_line() {
+    for line in [
+        "demo list | demo nope",
+        "demo list|demo nope",
+        "true && demo nope",
+        "demo list || demo nope",
+        "demo list; demo nope",
+        "demo list & demo nope",
+        "cat <<< x | demo nope",
+        "$ demo nope",
+        "X=1 Y='a b' demo nope",
+        "$ X=1 demo nope",
+        "if demo nope",
+        "! demo nope",
+        "(demo nope)",
+        "2>/dev/null demo nope",
+    ] {
+        rejects(&format!("    {line}\n"), line);
+    }
+    rejects("\tdemo nope\n", "demo nope");
+}
+
+#[test]
 fn prose_commands_end_where_the_shell_takes_over() {
-    for end in ["|", ">", ">>", "&&", ";"] {
-        parses(&format!("    demo list {end} nope --nope\n"));
+    for line in [
+        "demo list | nope --nope",
+        "demo list|nope",
+        "demo list && nope",
+        "demo list || true",
+        "demo list; nope",
+        "demo list;",
+        "demo list # | demo nope",
+        "demo list > nope",
+        "demo list >> nope",
+        "demo list 2>/dev/null",
+        "demo list 2>&1 >out <in",
+        "demo list &>out",
+        "demo list >\"a file\" --all",
+        "(cd there && demo list)",
+        "demo comment 1 'a | demo nope; (b) > c'",
+        "demo comment 1 \"$(demo list | head -1)\"",
+    ] {
+        parses(&format!("    {line}\n"));
+    }
+    // What follows a redirection still belongs to the command.
+    rejects("    demo list >out --nope\n", "demo list >out --nope");
+}
+
+#[test]
+fn prose_skips_heredocs_of_other_programs() {
+    for opener in [
+        "cat <<EOF",
+        "cat > notes <<'EOF'",
+        "cat <<EOF | demo comment 1 --body-file -",
+    ] {
+        let block = format!("```\n{opener}\ndemo nope\nEOF\ndemo list\n```\n");
+        parses(&block);
+    }
+    parses("```\ncat <<A <<B\ndemo nope\nA\ndemo nah\nB\ndemo list\n```\n");
+    // A heredoc that never ends hides nothing.
+    rejects("    demo list <<EOF\n    demo nope\n", "demo nope");
+}
+
+#[test]
+fn prose_reads_a_quoted_text_of_several_lines() {
+    parses("```\ndemo comment 1 'first\ndemo nope\nlast'\n```\n");
+    parses("```\necho \"first\ndemo nope\n\"\ndemo list\n```\n");
+    // A lone quote in another line hides nothing.
+    rejects("```\ndon't\ndemo nope\n```\n", "demo nope");
+}
+
+#[test]
+fn an_open_quote_hides_no_command() {
+    // An apostrophe opens no text of several lines.
+    rejects(
+        "    Don't edit by hand. Run:\n\n    demo nope\n\n    It's safe.\n",
+        "demo nope",
+    );
+    // A quote ends with its indented block, not in the prose after it.
+    rejects(
+        "    echo \"open\n\nSay:\n\n    demo nope\n\nThe \" key.\n",
+        "demo nope",
+    );
+    rejects(
+        "    demo comment 1 \"open\n\nThe \" key.\n",
+        "demo comment 1 \"open",
+    );
+    parses("    demo comment 1 \"first\n\n    demo nope\n    last\"\n");
+    // Nor does a line that ends in `\` take the prose after its block.
+    parses("    demo list \\\nto see them.\n");
+}
+
+#[test]
+fn a_value_that_cannot_be_read_is_not_judged() {
+    for line in [
+        "demo list -n <ROWS>",
+        "demo list -n \"$ROWS\"",
+        "demo list -n $ROWS",
+        "demo list --state=<STATE>",
+        "demo list $FLAGS",
+        "demo list [OPTIONS]",
+        "demo show <ID>...",
+        "demo comment <ID> <BODY|--body-file <PATH>>",
+        "demo $COMMAND",
+        "demo show `cat ids`",
+        "demo show *",
+        "demo close ...",
+        "demo show 1 ...",
+        "demo show <ID>,<ID> 2",
+        "demo show TKT-<ID> 2",
+        "demo show <ID>-<ID> 2",
+        "demo list -n \"<ROWS>\"",
+        "demo list -n '<ROWS>'",
+        "demo list --state=\"<STATE>\"",
+    ] {
+        parses(&format!("    {line}\n"));
+    }
+    // What is written out is still judged.
+    for line in [
+        "demo nope <ID>",
+        "demo nope $X",
+        "demo list --nope \"$X\"",
+        "demo list -n many <QUERY>",
+        "demo list <QUERY> extra",
+        "demo nope ...",
+        "demo list --nope ...",
+        "demo list -n \"many <ROWS\" <QUERY>",
+    ] {
+        rejects(&format!("    {line}\n"), line);
     }
 }
 

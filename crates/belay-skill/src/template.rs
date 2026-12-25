@@ -57,6 +57,12 @@ fn body(skill: &Skill<'_>) -> Result<String, Error> {
         return Err(Error::ReservedSlot((*name).to_owned()));
     }
 
+    for (index, (name, _)) in skill.slots.iter().enumerate() {
+        if skill.slots[..index].iter().any(|(other, _)| other == name) {
+            return Err(Error::DuplicateSlot((*name).to_owned()));
+        }
+    }
+
     let reference = reference::build(skill)?;
     let input = INPUT_TEXT.replace("{name}", skill.tool.name);
     let mut slots = skill.slots.to_vec();

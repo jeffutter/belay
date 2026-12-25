@@ -447,6 +447,10 @@ fn the_skill_shows_the_commands_an_agent_may_see() {
     assert_status(&output, Status::Done);
     let skill = String::from_utf8(output.stdout).unwrap();
     assert!(skill.contains("\n### `sample seal <NAME>"), "{skill}");
+    assert!(
+        skill.contains("\nOnly the human role may run this.\n"),
+        "{skill}"
+    );
     assert!(!skill.contains("\n### `sample serve"), "{skill}");
 }
 

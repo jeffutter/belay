@@ -413,7 +413,7 @@ It cannot set up your tool's data, so write these tests yourself, with `assert_e
 * **Timeout:** a wait that runs out prints its result and ends with status 7.
 * **Roles:** every command whose record limits it to one role refuses the other. Driving the test from `Command::specs()` makes a new limited command fail the test until it is covered.
 
-Also call `belay_skill::testing::assert_prose_parses` on the skill. It fails when a command in its prose no longer parses.
+Also call `belay_skill::testing::assert_prose_parses` on the skill. It fails when a command in its prose no longer parses. It reads fenced and indented blocks and is not a shell: its documentation says what it leaves unchecked.
 
 Isolate every run from the caller's environment: tests run inside an agent session see the agent markers, and a machine's locale or git variables change what a tool writes or discovers. `isolated_command` builds a `Command` that removes them, so `check_binary` and your own checks start from the same place. It takes the binary, the `ToolInfo`, the directory to run in, and any further variables to remove. Pass `&[]` unless you know of one:
 

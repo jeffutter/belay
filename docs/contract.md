@@ -268,7 +268,9 @@ hash: <SHA-256 of the body, in hexadecimal>
 
 The file ends with one newline and is printed unchanged in both formats.
 
-The body is the tool's template with each `{{slot}}` replaced. The template must use every slot, including the built-in `reference` and `input`. `input` shows how to pass long text through a here document. The reference holds the global flags, then a section for each command that the tool's records put in the skill (usage line, description and arguments), then the exit table. A tool may replace the advice for a status.
+The body is the tool's template with each `{{slot}}` replaced. The template must use every slot, including the built-in `reference` and `input`. `input` shows how to pass long text through a here document. The reference says that an agent gets JSON and how to ask for text, then holds the global flags, then a section for each command that the tool's records put in the skill (usage line, description, the role if only one may run it, and arguments), then the exit table. A tool may replace the advice for a status.
+
+A usage line is written so that a call typed after it from left to right parses: `[OPTIONS]`, the required flags and the required choices between flags, then the positionals, with a flag that can stand in for one in its place and `--` before one that needs it. A required flag that takes as many values as follow it comes after the positionals.
 
 A check compares a file byte for byte and prints the path with its state:
 
@@ -278,12 +280,12 @@ A check compares a file byte for byte and prints the path with its state:
 | `different` | 1 |
 | `missing` | 1 |
 
-A file that exists and cannot be read is a `storage` error. Parts that do not fit together, such as an unused slot or a command without a record, are a `failure`.
+A file that exists and cannot be read is a `storage` error. Parts that do not fit together, such as an unused slot, a slot given twice or a command without a record, are a `failure`. A replaced advice stays in its table cell: a `|` is escaped and a line break becomes a space.
 
 Known limits:
 
 * The reference lists global flags from the root command only. A global argument declared below the root appears nowhere.
-* The test helper that parses the commands shown in the prose stops reading a text as commands after a here document that is never closed.
+* The test helper that parses the commands shown in the prose is not a shell. It does not check a command inside `$(...)` or backticks or one run by another program such as `xargs`, nor a value only the shell or the reader knows, such as `"$ID"` or `<ID>`. Its documentation, `belay_skill::testing::assert_prose_parses`, says what it reads.
 * The description is written into the header without quoting, so the tool must choose text that is valid there.
 
 ## Completions
