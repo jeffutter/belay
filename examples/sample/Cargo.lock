@@ -70,6 +70,7 @@ dependencies = [
  "clap_complete",
  "console",
  "indicatif",
+ "rustix",
  "serde",
  "serde_json",
  "signal-hook",
