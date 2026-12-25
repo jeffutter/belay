@@ -6,23 +6,18 @@ How to build a tool on belay. The snippets build one tool, `mytool`, step by ste
 
 Take the crates you need from one tag, the same for all of them:
 
-<!-- unreleased -->
-> [!WARNING]
-> Until the release after v0.2.0, the snippets on this page need the current source. They do not compile against v0.2.0, the tag they name: `global_args!` and other calls have changed since. To follow this page, write `rev = "<commit>"` in place of `tag = "v0.2.0"`, and end the flake URL with the same commit, one of `main` that holds this text. When you move a tool from v0.2.0, see [Upgrading from v0.2.0](#upgrading-from-v020). To stay on v0.2.0, [read this page at that tag](https://github.com/jeffutter/belay/blob/v0.2.0/docs/adopting.md).
-<!-- end unreleased -->
-
 ```toml
 [dependencies]
-belay-cli = { git = "https://github.com/jeffutter/belay", tag = "v0.2.0" }
-belay-core = { git = "https://github.com/jeffutter/belay", tag = "v0.2.0" }
-belay-skill = { git = "https://github.com/jeffutter/belay", tag = "v0.2.0" }
+belay-cli = { git = "https://github.com/jeffutter/belay", tag = "v0.3.0" }
+belay-core = { git = "https://github.com/jeffutter/belay", tag = "v0.3.0" }
+belay-skill = { git = "https://github.com/jeffutter/belay", tag = "v0.3.0" }
 clap = { version = "4.6", features = ["derive"] }
 serde_json = "1"
 thiserror = "2"
 tokio = { version = "1", features = ["time"] }
 
 [dev-dependencies]
-belay-test = { git = "https://github.com/jeffutter/belay", tag = "v0.2.0" }
+belay-test = { git = "https://github.com/jeffutter/belay", tag = "v0.3.0" }
 tempfile = "3"
 ```
 
@@ -526,7 +521,7 @@ Copy [`crates/belay-cli/lints/clippy.toml`](../crates/belay-cli/lints/clippy.tom
     };
     crane.url = "github:ipetkov/crane";
     # The same tag as the crates.
-    belay.url = "github:jeffutter/belay/v0.2.0";
+    belay.url = "github:jeffutter/belay/v0.3.0";
   };
 
   outputs = { self, nixpkgs, flake-utils, rust-overlay, crane, belay }:
