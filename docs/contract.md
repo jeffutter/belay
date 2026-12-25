@@ -229,9 +229,9 @@ A directory that does not exist is **none**, so a caller may pass a project root
 
 ## Server discovery
 
-A running server listens on the Unix socket `<db>.sock`, which both sides derive from the database path.
+A running server listens on the Unix socket `<file>.sock`, which both sides derive from the database path. `<file>` is that path with symbolic links to the database followed, so a link and its target have one server.
 
-**Ownership.** A server holds an exclusive lock on `<db>.sock.lock` for as long as it serves, so one database has at most one server. The system releases the lock when the process ends for any reason. The holder of the lock replaces a socket left at the path; anything there that is not a socket is left alone, and the server fails to start. The socket's mode is set to `0600` once it is bound. A server that stops normally removes the socket. The lock file is never removed. The directory of the database must exist.
+**Ownership.** A server holds an exclusive lock on `<file>.sock.lock` for as long as it serves, so one database has at most one server. The system releases the lock when the process ends for any reason. The holder of the lock replaces a socket left at the path; anything there that is not a socket is left alone, and the server fails to start. The socket's mode is set to `0600` once it is bound. A server that stops normally removes the socket. The lock file is never removed. The directory of the database must exist.
 
 A second server for the same database fails with a `failure` error. A socket that cannot be set up, such as when its path is too long for the system, is a `storage` error.
 
@@ -240,9 +240,9 @@ A second server for the same database fails with a `failure` error. A socket tha
 * The only request is `status`. The reply is one flat JSON object: `version`, `pid` and the tool's own fields.
 * Any other request is answered with `{"error":"unknown request"}`.
 * The server reads at most 64 bytes of a request. A reply is at most 4096 bytes, not counting its newline.
-* Each side gives an exchange 2 seconds.
+* Each side gives an exchange 2 seconds. For the client that includes connecting.
 
-**What a command concludes.** No server is running when there is no socket, nothing listens on it, or its path is too long to have been bound. Any other failure to connect, a failed or late exchange, and a reply that is too long or is not a status are `storage` errors.
+**What a command concludes.** No server is running when there is no socket, when its path is too long to have been bound, or when nothing listens on it and no server holds the lock. A server that holds the lock and refuses or does not take a connection, as one that has stopped accepting does, is a `storage` error. A command that is refused like this, or whose connection closes without an answer, as by a server that is stopping, tries once more within the same 2 seconds, and then reports a `storage` error. So is any other failure to connect, a failed or late exchange, and a reply that is too long or is not a status.
 
 ## Skill file
 

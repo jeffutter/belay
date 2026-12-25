@@ -1,14 +1,16 @@
 //! How a command finds the running server of a database.
 //!
-//! The server listens on the Unix socket `<db>.sock`. Both sides derive that
-//! path from the database path, so they agree on it with no configuration. A
-//! connection carries one request line and one reply line. The only request is
-//! `status`, answered with a [`ServerStatus`] as JSON; any other request is
-//! answered with `{"error":"unknown request"}`. A request is read up to 64
-//! bytes, a reply up to 4096 bytes without its newline, and each side gives an
-//! exchange 2 seconds.
+//! The server listens on the Unix socket `<file>.sock`, where `<file>` is the
+//! database path with symbolic links to the database followed (see
+//! [`belay_core::follow_links`]). Both sides derive that path from the database
+//! path, so they agree on it with no configuration, also when one of them was
+//! given a link. A connection carries one request line and one reply line. The
+//! only request is `status`, answered with a [`ServerStatus`] as JSON; any
+//! other request is answered with `{"error":"unknown request"}`. A request is
+//! read up to 64 bytes, a reply up to 4096 bytes without its newline, and each
+//! side gives an exchange 2 seconds.
 //!
-//! A server owns the socket through an exclusive lock on `<db>.sock.lock`,
+//! A server owns the socket through an exclusive lock on `<file>.sock.lock`,
 //! held from [`Claim::acquire`] until [`Bound`] drops, so one database has at
 //! most one server. The kernel releases the lock when the process dies for any
 //! reason, so a socket found by the holder of the lock belongs to a dead server
@@ -27,13 +29,14 @@ use std::{
     convert::Infallible,
     ffi::OsString,
     fs::{self, File, TryLockError},
-    io::{self, ErrorKind, Read, Write},
+    io::{self, ErrorKind},
     os::unix::{
         fs::{FileTypeExt, PermissionsExt},
-        net::{UnixListener, UnixStream},
+        net::UnixListener,
     },
     path::{Path, PathBuf},
     sync::Arc,
+    thread,
     time::{Duration, Instant},
 };
 
@@ -42,7 +45,10 @@ use belay_core::{
 };
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
 use serde_json::{Map, Value};
-use tokio::io::{AsyncBufReadExt, AsyncReadExt, AsyncWriteExt};
+use tokio::{
+    io::{AsyncBufReadExt, AsyncReadExt, AsyncWriteExt},
+    net::UnixStream,
+};
 
 const STATUS_REQUEST: &[u8] = b"status";
 const UNKNOWN_REQUEST_REPLY: &[u8] = b"{\"error\":\"unknown request\"}\n";
@@ -51,6 +57,14 @@ const MAX_REQUEST_BYTES: u64 = 64;
 const MAX_REPLY_BYTES: usize = 4096;
 const TOO_LONG: &str = "longer than 4096 bytes";
 const TIMEOUT: Duration = Duration::from_secs(2);
+/// How long a client waits before it connects again to a server whose queue of
+/// waiting connections is full.
+const CONNECT_RETRY: Duration = Duration::from_millis(10);
+/// How long a client waits before its second try, so that a server that is
+/// stopping can remove its socket.
+const RECONNECT_PAUSE: Duration = Duration::from_millis(50);
+/// How long [`Claim::acquire`] waits for a query to let go of the lock.
+const PROBE_RETRY: Duration = Duration::from_millis(1);
 /// How long the server waits after a failed `accept`.
 const ACCEPT_RETRY: Duration = Duration::from_millis(100);
 
@@ -189,19 +203,22 @@ impl Claim {
         let lock = File::options()
             .create(true)
             .truncate(false)
+            .read(true)
             .write(true)
             .open(&lock_path)
             .map_err(failed)?;
-        match lock.try_lock() {
-            Ok(()) => Ok(Claim {
+        if take(&lock).map_err(failed)? {
+            Ok(Claim {
                 socket,
                 _lock: lock,
-            }),
-            Err(TryLockError::WouldBlock) => Err(Error::AlreadyServing {
+            })
+        } else {
+            Err(Error::AlreadyServing {
                 db: db.to_path_buf(),
-                holder: query(db).ok().flatten().map(Box::new),
-            }),
-            Err(TryLockError::Error(source)) => Err(failed(source)),
+                // The socket of the lock just tried, even if a link has been
+                // repointed since.
+                holder: query_socket(&socket).ok().flatten().map(Box::new),
+            })
         }
     }
 
@@ -320,7 +337,7 @@ impl Answerer {
     }
 }
 
-async fn answer(mut stream: tokio::net::UnixStream, status: &[u8]) -> io::Result<()> {
+async fn answer(mut stream: UnixStream, status: &[u8]) -> io::Result<()> {
     let mut request = Vec::new();
     tokio::io::BufReader::new((&mut stream).take(MAX_REQUEST_BYTES))
         .read_until(b'\n', &mut request)
@@ -334,33 +351,73 @@ async fn answer(mut stream: tokio::net::UnixStream, status: &[u8]) -> io::Result
     stream.shutdown().await
 }
 
-/// Asks the server of the database at `db` for its status, blocking for at
-/// most about 2 seconds. `Ok(None)` means no server is running: there is no
-/// socket, nothing listens on it, or its path is too long to have been bound.
-pub fn query<T: DeserializeOwned>(db: &Path) -> Result<Option<ServerStatus<T>>, Error> {
-    let path = socket_path(db);
-    let failed = |source| Error::Query {
-        path: path.clone(),
-        source,
-    };
-    let stream = match UnixStream::connect(&path) {
-        Ok(stream) => stream,
-        Err(error)
-            if matches!(
-                error.kind(),
-                ErrorKind::NotFound
-                    | ErrorKind::NotADirectory
-                    | ErrorKind::ConnectionRefused
-                    | ErrorKind::InvalidInput
-            ) =>
-        {
-            return Ok(None);
+/// Takes the lock of a server without waiting for another server to drop it.
+/// `false` means another server holds it.
+///
+/// A query holds the lock shared for an instant, to learn whether a server
+/// holds it. Only a server holds it exclusively, so a lock that can be shared
+/// is one to try again.
+fn take(lock: &File) -> io::Result<bool> {
+    let deadline = Instant::now() + TIMEOUT;
+    loop {
+        match lock.try_lock() {
+            Ok(()) => return Ok(true),
+            Err(TryLockError::WouldBlock) => {}
+            Err(TryLockError::Error(error)) => return Err(error),
         }
-        Err(error) => return Err(failed(error)),
+        match lock.try_lock_shared() {
+            Ok(()) => lock.unlock()?,
+            Err(TryLockError::WouldBlock) => return Ok(false),
+            Err(TryLockError::Error(error)) => return Err(error),
+        }
+        if Instant::now() >= deadline {
+            return Ok(false);
+        }
+        thread::sleep(PROBE_RETRY);
+    }
+}
+
+/// Whether a server holds the lock beside `socket`.
+fn claimed(socket: &Path) -> io::Result<bool> {
+    let lock = match File::open(with_suffix(socket, ".lock")) {
+        Ok(lock) => lock,
+        Err(error) if matches!(error.kind(), ErrorKind::NotFound | ErrorKind::NotADirectory) => {
+            return Ok(false);
+        }
+        Err(error) => return Err(error),
     };
-    let received = exchange(stream).map_err(failed)?;
+    // Dropping the file releases a lock that was granted.
+    match lock.try_lock_shared() {
+        Ok(()) => Ok(false),
+        Err(TryLockError::WouldBlock) => Ok(true),
+        Err(TryLockError::Error(error)) => Err(error),
+    }
+}
+
+/// Asks the server of the database at `db` for its status, blocking for at
+/// most about 2 seconds, connecting included. It may be called from inside a
+/// `tokio` runtime or outside one, and blocks the calling thread either way.
+///
+/// `Ok(None)` means no server is running: there is no socket, its path is too
+/// long to have been bound, or nothing listens on it and no server holds the
+/// lock. A server that holds the lock and refuses or does not take the
+/// connection is [`Error::Query`], and so is one that closes the connection
+/// without answering. A query that is cut off or refused like this, as by a
+/// server that is stopping, is tried once more within the same 2 seconds.
+pub fn query<T: DeserializeOwned>(db: &Path) -> Result<Option<ServerStatus<T>>, Error> {
+    query_socket(&socket_path(db))
+}
+
+fn query_socket<T: DeserializeOwned>(path: &Path) -> Result<Option<ServerStatus<T>>, Error> {
+    let received = converse(path).map_err(|source| Error::Query {
+        path: path.to_path_buf(),
+        source,
+    })?;
+    let Some(received) = received else {
+        return Ok(None);
+    };
     let bad = |reason: String| Error::Reply {
-        path: path.clone(),
+        path: path.to_path_buf(),
         reason,
     };
     let line = match received.iter().position(|&byte| byte == b'\n') {
@@ -373,40 +430,125 @@ pub fn query<T: DeserializeOwned>(db: &Path) -> Result<Option<ServerStatus<T>>, 
         .map_err(|error| bad(error.to_string()))
 }
 
-/// Sends the status request and returns what comes back, up to the first
-/// newline, the end of the stream or one byte more than the longest reply.
+/// Holds one exchange with the server at `path`: what it sends back, or `None`
+/// when no server is running.
 ///
-/// [`TIMEOUT`] bounds the whole exchange. A timeout for each read alone would
-/// let a server that sends one byte at a time hold the caller for hours.
-fn exchange(mut stream: UnixStream) -> io::Result<Vec<u8>> {
-    let deadline = Instant::now() + TIMEOUT;
-    stream.set_write_timeout(Some(TIMEOUT))?;
-    stream.write_all(&[STATUS_REQUEST, b"\n"].concat())?;
-    let mut received = [0; MAX_REPLY_BYTES + 1];
-    let mut length = 0;
-    while length < received.len() && !received[..length].contains(&b'\n') {
-        let left = deadline.saturating_duration_since(Instant::now());
-        if left.is_zero() {
-            return Err(ErrorKind::TimedOut.into());
-        }
-        match stream.set_read_timeout(Some(left)) {
-            // BSD systems, macOS among them, can refuse an option with this
-            // error once the socket is shut down, as after a server that has
-            // replied and closed. The reply may still be waiting to be read.
-            // `left` is not zero, so the kind has no other source here.
-            Err(error) if error.kind() == ErrorKind::InvalidInput => {}
-            other => other?,
-        }
-        match stream.read(&mut received[length..]) {
-            Ok(0) => break,
-            Ok(count) => length += count,
-            // A read that timed out: the deadline check above reports it.
+/// [`TIMEOUT`] bounds all of it, connecting included. A timeout for each read
+/// alone would let a server that sends one byte at a time hold the caller for
+/// hours. The exchange runs on a runtime and a thread of its own, because a
+/// caller may already be inside a runtime, which cannot be blocked on again.
+fn converse(path: &Path) -> io::Result<Option<Vec<u8>>> {
+    thread::scope(|scope| {
+        let exchange = thread::Builder::new().spawn_scoped(scope, || {
+            let runtime = tokio::runtime::Builder::new_current_thread()
+                .enable_io()
+                .enable_time()
+                .build()?;
+            runtime.block_on(async {
+                tokio::time::timeout(TIMEOUT, exchange(path))
+                    .await
+                    .unwrap_or_else(|_| Err(ErrorKind::TimedOut.into()))
+            })
+        })?;
+        exchange
+            .join()
+            .unwrap_or_else(|panic| std::panic::resume_unwind(panic))
+    })
+}
+
+/// How one connection to the server ends.
+enum Attempt {
+    /// What the server sent, which is not empty.
+    Received(Vec<u8>),
+    NoServer,
+    /// A server is there, or was a moment ago, and gave nothing.
+    Lost(io::Error),
+}
+
+/// The exchange of [`converse`], with a second try when the first is lost.
+async fn exchange(path: &Path) -> io::Result<Option<Vec<u8>>> {
+    let mut attempt = attempt(path).await?;
+    if matches!(attempt, Attempt::Lost(_)) {
+        tokio::time::sleep(RECONNECT_PAUSE).await;
+        attempt = self::attempt(path).await?;
+    }
+    match attempt {
+        Attempt::Received(received) => Ok(Some(received)),
+        Attempt::NoServer => Ok(None),
+        Attempt::Lost(error) => Err(error),
+    }
+}
+
+/// Connects, sends the status request and reads what comes back, up to the
+/// first newline, the end of the stream or one byte more than the longest
+/// reply.
+async fn attempt(path: &Path) -> io::Result<Attempt> {
+    let mut stream = loop {
+        match UnixStream::connect(path).await {
+            Ok(stream) => break stream,
+            // Linux says this of a full queue, where a blocking connect would
+            // wait for as long as the server does not accept.
+            Err(error) if error.kind() == ErrorKind::WouldBlock => {
+                tokio::time::sleep(CONNECT_RETRY).await;
+            }
+            // macOS refuses a full queue as it does a socket that nothing
+            // listens on. The lock tells the two apart.
+            Err(error) if error.kind() == ErrorKind::ConnectionRefused => {
+                return Ok(if claimed(path)? {
+                    Attempt::Lost(io::Error::new(
+                        ErrorKind::ConnectionRefused,
+                        "a server holds the lock but refuses connections",
+                    ))
+                } else {
+                    Attempt::NoServer
+                });
+            }
             Err(error)
-                if matches!(error.kind(), ErrorKind::WouldBlock | ErrorKind::Interrupted) => {}
+                if matches!(
+                    error.kind(),
+                    ErrorKind::NotFound | ErrorKind::NotADirectory | ErrorKind::InvalidInput
+                ) =>
+            {
+                return Ok(Attempt::NoServer);
+            }
+            Err(error) if hung_up(&error) => return Ok(Attempt::Lost(closed(error.kind()))),
             Err(error) => return Err(error),
         }
+    };
+    let mut received = [0; MAX_REPLY_BYTES + 1];
+    let mut length = 0;
+    let outcome: io::Result<()> = async {
+        stream.write_all(&[STATUS_REQUEST, b"\n"].concat()).await?;
+        while length < received.len() && !received[..length].contains(&b'\n') {
+            match stream.read(&mut received[length..]).await? {
+                0 => break,
+                count => length += count,
+            }
+        }
+        Ok(())
     }
-    Ok(received[..length].to_vec())
+    .await;
+    match outcome {
+        Ok(()) if length == 0 => Ok(Attempt::Lost(closed(ErrorKind::UnexpectedEof))),
+        Ok(()) => Ok(Attempt::Received(received[..length].to_vec())),
+        Err(error) if length == 0 && hung_up(&error) => Ok(Attempt::Lost(closed(error.kind()))),
+        Err(error) => Err(error),
+    }
+}
+
+/// Whether `error` says that the other end closed the connection.
+fn hung_up(error: &io::Error) -> bool {
+    matches!(
+        error.kind(),
+        ErrorKind::BrokenPipe
+            | ErrorKind::ConnectionReset
+            | ErrorKind::ConnectionAborted
+            | ErrorKind::NotConnected
+    )
+}
+
+fn closed(kind: ErrorKind) -> io::Error {
+    io::Error::new(kind, "the server closed the connection without answering")
 }
 
 /// The server of the database at `db` as diagnostics show it. `address` reads
@@ -428,7 +570,7 @@ pub fn report<T: DeserializeOwned>(db: &Path, address: impl Fn(&T) -> String) ->
 
 /// The socket of the server for the database at `db`.
 fn socket_path(db: &Path) -> PathBuf {
-    with_suffix(db, ".sock")
+    with_suffix(&belay_core::follow_links(db), ".sock")
 }
 
 fn with_suffix(path: &Path, suffix: &str) -> PathBuf {

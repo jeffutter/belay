@@ -3,10 +3,11 @@ use std::{
     fs,
     io::{BufRead, BufReader, ErrorKind, Read, Write},
     os::unix::{
-        fs::{FileTypeExt, PermissionsExt},
+        fs::{FileTypeExt, PermissionsExt, symlink},
         net::{UnixListener, UnixStream},
     },
     path::{Path, PathBuf},
+    sync::atomic::{AtomicBool, Ordering},
     thread,
     time::{Duration, Instant},
 };
@@ -325,12 +326,101 @@ fn the_longest_reply_is_sent_and_read() {
     assert_eq!(ask(&db).unwrap().unwrap().app, status_of_length(4096).app);
 }
 
+/// The query must fail because the server hung up, and say so.
+fn assert_closed_without_answering(db: &Path) {
+    let error = ask(db).unwrap_err();
+    assert_eq!(error.category(), Category::Storage);
+    let Error::Query { source, .. } = error else {
+        panic!("{error:?}");
+    };
+    assert_eq!(
+        source.to_string(),
+        "the server closed the connection without answering"
+    );
+}
+
 #[test]
-fn an_empty_reply_is_refused() {
+fn a_server_that_keeps_hanging_up_is_an_error() {
     let (_dir, db) = database();
-    peer_sending(&db, Vec::new());
-    let error = ask(&db).unwrap_err();
-    assert!(matches!(error, Error::Reply { .. }), "{error:?}");
+    let listener = UnixListener::bind(socket(&db)).unwrap();
+    thread::spawn(move || {
+        for stream in listener.incoming() {
+            drop(stream.unwrap());
+        }
+    });
+    assert_closed_without_answering(&db);
+}
+
+#[test]
+fn a_query_cut_off_by_a_stopping_server_finds_no_server() {
+    let (_dir, db) = database();
+    let listener = UnixListener::bind(socket(&db)).unwrap();
+    let path = socket(&db);
+    thread::spawn(move || {
+        let (stream, _) = listener.accept().unwrap();
+        // In the order a server stops: the socket goes, then the connection.
+        fs::remove_file(path).unwrap();
+        drop(listener);
+        drop(stream);
+    });
+    assert!(ask(&db).unwrap().is_none());
+}
+
+#[test]
+fn a_query_cut_off_once_is_asked_again() {
+    let (_dir, db) = database();
+    let listener = UnixListener::bind(socket(&db)).unwrap();
+    thread::spawn(move || {
+        drop(listener.accept().unwrap());
+        let (stream, _) = listener.accept().unwrap();
+        BufReader::new(&stream)
+            .read_line(&mut String::new())
+            .unwrap();
+        (&stream)
+            .write_all(b"{\"port\":7,\"url\":\"u\"}\n")
+            .unwrap();
+    });
+    assert_eq!(ask(&db).unwrap().unwrap().app.url, "u");
+}
+
+/// Clients that meet a server starting or stopping get an answer, "no server"
+/// or an error that says what happened.
+#[test]
+fn queries_during_starts_and_stops_fail_only_in_known_ways() {
+    let (_dir, db) = database();
+    let stopped = AtomicBool::new(false);
+    thread::scope(|scope| {
+        let clients: Vec<_> = (0..4)
+            .map(|_| {
+                scope.spawn(|| {
+                    let mut unexpected = Vec::new();
+                    while !stopped.load(Ordering::Relaxed) {
+                        match ask(&db) {
+                            Ok(_) => {}
+                            Err(Error::Query { source, .. })
+                                if source.to_string().starts_with("the server closed")
+                                    || source.to_string().starts_with("a server holds") => {}
+                            Err(error) => unexpected.push(format!("{error:?}")),
+                        }
+                    }
+                    unexpected
+                })
+            })
+            .collect();
+        for _ in 0..300 {
+            drop(serve(&db));
+        }
+        stopped.store(true, Ordering::Relaxed);
+        for client in clients {
+            let unexpected = client.join().unwrap();
+            assert!(
+                unexpected.is_empty(),
+                "{}: {:?}",
+                unexpected.len(),
+                &unexpected[..unexpected.len().min(5)]
+            );
+        }
+    });
 }
 
 #[test]
@@ -464,4 +554,91 @@ fn a_server_status_renders_as_a_command_result() {
     assert_eq!(status.raw(), None);
     assert_eq!(Report::status(&status), Status::Done);
     assert!(status.warnings().is_empty());
+}
+
+#[test]
+fn a_link_to_the_database_shares_its_server() {
+    let (dir, db) = database();
+    let link = dir.path().join("l.db");
+    symlink(&db, &link).unwrap();
+
+    // The database need not exist yet, on either side.
+    let server = serve(&link);
+    assert!(socket(&db).exists());
+    assert!(!socket(&link).exists());
+    for path in [&db, &link] {
+        assert!(ask(path).unwrap().is_some(), "{}", path.display());
+        let error = Claim::acquire(path).unwrap_err();
+        assert!(matches!(error, Error::AlreadyServing { .. }), "{error:?}");
+    }
+    drop(server);
+
+    let _server = serve(&db);
+    assert!(ask(&link).unwrap().is_some());
+    let error = Claim::acquire(&link).unwrap_err();
+    assert!(matches!(error, Error::AlreadyServing { .. }), "{error:?}");
+}
+
+/// Connects clients that hang up at once until the listener of `db` takes no
+/// more, as polling a suspended server does.
+fn fill_backlog(db: &Path) {
+    let runtime = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .unwrap();
+    // A non-blocking connect: a blocking one would wait here forever on Linux.
+    let full = runtime.block_on(async {
+        for _ in 0..100_000 {
+            if tokio::net::UnixStream::connect(socket(db)).await.is_err() {
+                return true;
+            }
+        }
+        false
+    });
+    assert!(full, "the backlog did not fill");
+}
+
+#[test]
+fn a_server_with_a_full_backlog_is_unreachable_not_absent() {
+    let (_dir, db) = database();
+    let _bound = Claim::acquire(&db).unwrap().bind().unwrap();
+    fill_backlog(&db);
+
+    let start = Instant::now();
+    let error = ask(&db).unwrap_err();
+    assert!(start.elapsed() < Duration::from_secs(3));
+    assert!(matches!(error, Error::Query { .. }), "{error:?}");
+
+    let start = Instant::now();
+    let error = Claim::acquire(&db).unwrap_err();
+    assert!(start.elapsed() < Duration::from_secs(3));
+    assert!(
+        matches!(error, Error::AlreadyServing { holder: None, .. }),
+        "{error:?}"
+    );
+}
+
+#[test]
+fn a_query_in_progress_does_not_refuse_a_claim() {
+    let (_dir, db) = database();
+    drop(Claim::acquire(&db).unwrap());
+    // What a query holds for an instant to learn whether a server is there.
+    let probe = fs::File::open(db.with_file_name("d.db.sock.lock")).unwrap();
+    probe.lock_shared().unwrap();
+    let release = thread::spawn(move || {
+        thread::sleep(Duration::from_millis(100));
+        drop(probe);
+    });
+    Claim::acquire(&db).unwrap();
+    release.join().unwrap();
+}
+
+#[test]
+fn a_query_works_inside_a_runtime() {
+    let (_dir, db) = database();
+    let _server = serve(&db);
+    let runtime = tokio::runtime::Builder::new_current_thread()
+        .build()
+        .unwrap();
+    assert!(runtime.block_on(async { ask(&db) }).unwrap().is_some());
 }
