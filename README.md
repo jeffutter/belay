@@ -33,6 +33,9 @@ Beside the crates, `nix/` holds the functions that package a tool and its servic
 | `status` | Shows the address of the running server |
 | `skill` | Prints the agent skill, or checks an installed copy |
 | `doctor` | Shows how this call is set up |
+| `completions` | Prints completions for a shell |
+| `schema` | Prints the schema of a result or an input, or lists them |
+| `docs` | Prints a longer explanation, or lists the topics |
 
 Try it on a throwaway database:
 
@@ -60,7 +63,7 @@ nix flake check ./examples/sample
 ## Documents
 
 * [The contract](docs/contract.md): how a tool built on belay behaves.
-* [Adopting belay](docs/adopting.md): how to build a tool on it.
+* [Adopting belay](docs/adopting.md): how to build a tool on it, and how to upgrade one.
 * The crate documentation, built with `nix develop -c cargo doc --workspace --no-deps --open`: every public type and function.
 
 ## License

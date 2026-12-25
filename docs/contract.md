@@ -4,6 +4,8 @@ How a tool built on belay behaves toward its callers. `<PREFIX>` is the tool's e
 
 belay guarantees a rule only when the tool uses the matching part of belay, as [Adopting belay](adopting.md) describes. The tool's own logic can still break a rule.
 
+A **command record** is what a tool declares about each of its commands: whether it reads, writes or runs as a local process, and which role may run it. The **agent markers** are variables that show an agent is calling (see "Role, author and session").
+
 ## Exit statuses
 
 | Status | Error codes | Meaning | What a caller should do |
@@ -22,7 +24,7 @@ Status 1 has two cases. A failed command writes an error and no result. A check 
 
 ## Errors
 
-An error goes to standard error as one line. In the JSON format:
+An error goes to standard error. In the JSON format it is one line:
 
 ```json
 {"error":{"code":"conflict","message":"note `plan` is at revision 1, not 0"}}
@@ -34,7 +36,7 @@ In the text format:
 error: note `plan` is at revision 1, not 0
 ```
 
-The message is the error's text followed by the text of each of its causes, outermost first, joined with `: `. A message can span more than one line, as the messages for a wrong command line do. The text form prints those lines as they are. The JSON form escapes each newline.
+The message is the error's text followed by the text of each of its causes, outermost first, joined with `: `. A message can span more than one line, as the messages for a wrong command line do. The text form prints those lines as they are, so an error in text may span several lines. The JSON form escapes each newline.
 
 Each error has a category, which fixes its code, its exit status and the HTTP status for a web adapter:
 
@@ -69,14 +71,18 @@ A result goes to standard output. A command that produced a result ends with one
 
 A warning is something the caller should know that did not stop the command. It goes to standard error as `warning: <message>`, one for each warning, in both formats. The warnings of a result are written after the result. Warnings of a call that then fails come before the error, so the error is the last thing on standard error.
 
+## Logging
+
+A command that logs, such as a server, writes one line for each event to standard error, as text in both formats. `<PREFIX>_LOG` sets the level, in `RUST_LOG` syntax (`debug`, or `info,hyper=warn`). Unset, or with a value that does not parse, the level is `info`. A word without `=` must be a level, so a whole target is written `hyper=trace`. Log lines are colored only on a terminal with `NO_COLOR` unset or empty. A command that does not log writes none.
+
 ## Progress
 
 A long-running command shows progress through `Cli::progress`, which gives its logic a `Progress`.
 
 * Progress goes to standard error, never standard output, so a result stays parseable.
-* It is drawn only when standard error is a terminal, the format of errors is text, and no agent marker is set. In every other case, including the JSON format, `report` does nothing and standard error holds only what this contract says it holds: no periodic lines, no escape sequences.
+* It is drawn only when standard error is a terminal, the format of errors is text, and no agent marker is set. In every other case, including the JSON format, `report` does nothing: no periodic lines and no escape sequences.
 * A bar that is shown is drawn again several times a second, so the spinner moves and the latest report stays on screen while the command makes no new one.
-* The display is never coloured, so `NO_COLOR` changes nothing.
+* The display is never colored, so `NO_COLOR` changes nothing.
 * The bar is lifted off the screen for each log line, warning and result, and removed before `finish` writes the result. Warnings still follow the result, and the error is still the last thing on standard error.
 * On SIGINT in or after `run_async` the bar is cleared before the process ends by the signal, as "Signals" says. The cursor is never hidden.
 
@@ -149,11 +155,11 @@ A long text argument takes its value from the command line, from a file or from 
 * A file that cannot be read is a `usage` error whose message carries the path.
 * An empty path, as in `--<field>-file ''`, is a `usage` error.
 
-A command that takes content as raw bytes has a required `PATH` argument. `-` reads standard input unchanged. The bytes may be empty, up to the tool's limit. Reading from a terminal is refused, as is a second read in the same call. Any other path is handed to the tool unchecked. An empty path is a `usage` error, as it is for `--db`. Before it reads, a command checks what the argument points at: `is_stdin` says whether the caller gave `-`, and `path` gives the path. A misuse of standard input can then be refused before the stream is drained.
+A command that takes content as raw bytes has a required `PATH` argument. `-` reads standard input unchanged. The bytes may be empty, up to the tool's limit. Reading from a terminal is refused, as is a second read in the same call. Any other path is handed to the tool unchecked. An empty path is a `usage` error, as it is for `--db`. A command can see whether the caller gave `-` before it reads, so it can refuse a misuse without draining the stream.
 
 ## Signals
 
-This applies to a command that waits and runs through the runner in `belay-cli`.
+This applies to a command that waits and runs through the runner, `run_async` in `belay-cli`.
 
 * While the command runs, SIGINT cancels it, and the process then ends by that signal. It does not print a result, also when the signal arrives as the command finishes. What the command printed while it ran stays printed.
 * The command sees the signal when it next waits. Ending it can also be delayed by blocking work that is still running, such as a read of standard input.
@@ -161,9 +167,11 @@ This applies to a command that waits and runs through the runner in `belay-cli`.
 * Once the command's work has finished without an interrupt, the first SIGINT ends the process by that signal. This includes the time the runner waits for remaining blocking work and the time the result is written.
 * The progress bar is removed before the first SIGINT ends the process. A second one that does not wait for the first may leave it on screen, and so may a signal to a command that does not use the runner.
 * With several runners on threads of one process, SIGINT cancels each command that is running, and the process ends when each has been cancelled.
-* SIGTERM keeps its default action.
+* A command does not react to SIGTERM, which keeps its default action unless a server in the same process holds it.
 
 A server does not use the runner. It builds its own runtime and decides what its signals do. `belay_cli::shutdown_signal()` is the usual choice: it completes on SIGINT or SIGTERM, and a server that ends then removes its discovery socket and exits 0. The sample's `serve` does this. A second SIGINT or SIGTERM, during a shutdown that is slow or stuck, ends the process by that signal at once, and the socket may remain. A server that drops the future before it completes gives both signals back their default action.
+
+A server may run a command through the runner in its own process. While the server holds its shutdown future, the signals are the server's: the first completes the future and cancels no command, so the shutdown runs to its end. The server has to end a command that does not finish by itself, and a second signal ends the process at once.
 
 ## Database
 
@@ -176,16 +184,16 @@ The database path is the first of:
 3. `$XDG_DATA_HOME/<name>/<name>.db`
 4. `$HOME/.local/share/<name>/<name>.db`
 
-An empty variable counts as unset, and `--db ''` is a `usage` error. If none of the four applies, the error is `storage`. A path from `--db` or a variable is used as given, and may hold bytes that are not UTF-8. A result that shows such a path replaces those bytes with U+FFFD, so the shown path cannot be passed back. A relative `XDG_DATA_HOME` or `HOME` is ignored, as the XDG Base Directory specification says, and the next source applies.
+"Config file and cache directory" below gives the rules for empty, relative and missing values, which hold for this path too. A result that shows a path that is not UTF-8 replaces those bytes with U+FFFD, so the shown path cannot be passed back.
 
 ### Opening for writing
 
-* The directory and the database are created if needed.
+* The directory and the database are created if needed. Where the path is a symlink, they are those of its target.
 * A database with a schema newer than the program supports is refused with a `storage` error before anything is written.
-* The connection waits 5 seconds for a locked database, then fails with `busy`. It uses WAL mode and enforces foreign keys. Where SQLite cannot use WAL, such as through a VFS without shared memory, the open still succeeds in the old journal mode: readers and writers then block each other.
+* The connection waits 5 seconds for a locked database, then fails with `busy`. It uses WAL mode and enforces foreign keys. Where SQLite cannot use WAL, such as through a VFS without shared memory, the open still succeeds in the old journal mode: readers and writers then block each other, and every open takes the migration lock described below.
 * A symlink to the database file is followed, so every path to one database shares its lock. Hard links to a database are not supported.
-* An upgrade, and the switch of a database that is not yet in WAL mode, holds an exclusive lock on `<db>.migrate.lock`, `<db>` being the file after links. Another process waits up to 30 seconds for it, then fails with `busy`. The lock file stays afterwards. A database that is current and in WAL mode is opened without the lock.
-* The steps that have not run yet execute in one transaction. Foreign keys are checked after the last step. If a step fails or a row breaks a foreign key, nothing is upgraded. A failing step is named by its number in the error. For rows that already break a foreign key, the error gives their number, lists up to the first 10 and says how to see them all. When only the upgrade would break rows, the error says that a migration step is at fault.
+* An upgrade, and the switch of a database that is not yet in WAL mode, holds an exclusive lock on `<db>.migrate.lock`, `<db>` being the file after links. A process that has an upgrade to run waits up to 30 seconds for it, then fails with `busy`. A process whose database is current and only has to switch fails with `busy` after about 5 seconds in all, whether it waits for the lock or for another program that is using the database. The lock file stays afterwards. A database that is current and in WAL mode is opened without the lock.
+* The steps that have not run yet execute in one transaction. Foreign keys are checked after the last step. If a step fails or a row breaks a foreign key, nothing is upgraded. A failing step is named by its number in the error. A step with a `BEGIN`, `COMMIT`, `END` or `ROLLBACK` statement fails in the same way, so no step can keep a part of the upgrade. Savepoints, `ROLLBACK TO` among them, and the `BEGIN ... END` of a trigger are allowed. For rows that already break a foreign key, the error gives their number, lists up to the first 10 and says how to see them all. When only the upgrade would break rows, the error says that a migration step is at fault.
 * A write runs in a transaction that takes the write lock before its first statement.
 
 ### Opening for reading
@@ -207,10 +215,10 @@ The cache directory is the first of:
 2. `$XDG_CACHE_HOME/<name>`
 3. `$HOME/.cache/<name>`
 
-belay does not add a shared `--config` flag: it would reserve the name in every tool, so a tool that has its own `--config` passes it to `config_path`. The cache directory has no flag. These rules hold for both, and for the database:
+belay does not add a shared `--config` flag, which would reserve the name in every tool. The cache directory has no flag. These rules hold for both, and for the database path:
 
 * An empty variable counts as unset. So does an empty flag value that a tool passes to `config_path` or `resolve_path`, but a flag that takes a path refuses an empty one as a `usage` error before that, as `--db ''` does.
-* A relative path in `XDG_CONFIG_HOME`, `XDG_CACHE_HOME`, `XDG_DATA_HOME` or `HOME` is ignored, and the next source applies. A path from a flag or a `<PREFIX>_` variable is used as given, relative or not, and may hold bytes that are not UTF-8.
+* A relative path in `XDG_CONFIG_HOME`, `XDG_CACHE_HOME`, `XDG_DATA_HOME` or `HOME` is ignored, as the XDG Base Directory specification says, and the next source applies. A path from a flag or a `<PREFIX>_` variable is used as given, relative or not, and may hold bytes that are not UTF-8.
 * If no source applies, the error is `storage`. The resolvers only compute a path; nothing is created or read.
 
 `Diagnostics` shows the two as `config` and `cache`, so those are reserved keys.
@@ -230,9 +238,17 @@ The scope is **none** outside a repository, inside a git directory, in a bare re
 For a linked worktree, `core.worktree` of the shared git directory names the root when it is set. Otherwise, a shared git directory named `.git` makes its parent directory the root. This also means:
 
 * A linked worktree of a bare repository whose directory is named `.git` is a **worktree** whose root is the parent of that directory, although nothing is checked out there. The bare directory and its parent are themselves **none**.
-* When `core.worktree` names a directory that does not exist, git cannot read the setting. Asking from the main checkout of that repository is an error. A linked worktree treats the setting as unset: its root is the parent of a git directory named `.git`, and otherwise the scope is **none**.
+* When `core.worktree` names no directory, whether the path is relative or absolute, asking from the main checkout of that repository or from its git directory is an `unavailable` error. A linked worktree treats the setting as unset: its root is the parent of a git directory named `.git`, and otherwise the scope is **none**.
 
-A directory that does not exist is **none**, so a caller may pass a project root that has been removed. The answer is an `unavailable` error when git cannot be started because it is not installed, and when git fails for any reason other than being outside a repository, such as a `safe.directory` refusal or a linked worktree whose repository is gone; the message holds what git wrote. It is a `storage` error when the directory cannot be looked up (a parent directory cannot be searched), is removed after the check or cannot be entered (it has no execute permission), and when git reports a path that cannot be resolved or that contains a newline. The directory decides which repository is meant: git is run without the inherited variables that choose a repository, an index or an object store (`GIT_DIR`, `GIT_WORK_TREE`, `GIT_INDEX_FILE` and their kin), which git sets for its hooks. The `belay-git` documentation lists them. Settings passed with `git -c` still apply.
+A directory that does not exist is **none**, so a caller may pass a project root that has been removed.
+
+The answer is an `unavailable` error when git is not installed, and when git fails for any reason other than being outside a repository, such as a `safe.directory` refusal or a linked worktree whose repository is gone. The message holds what git wrote. It is a `storage` error when:
+
+* the directory cannot be looked up, because a parent directory cannot be searched;
+* the directory is removed after the check, or cannot be entered for lack of execute permission;
+* git reports a path that cannot be resolved or that contains a newline.
+
+The directory decides which repository is meant: git is run without the inherited variables that choose a repository, an index or an object store (`GIT_DIR`, `GIT_WORK_TREE`, `GIT_INDEX_FILE` and their kin), which git sets for its hooks. The `belay-git` documentation lists them. Settings passed with `git -c` still apply.
 
 ## Server discovery
 
@@ -270,7 +286,7 @@ The file ends with one newline and is printed unchanged in both formats.
 
 The body is the tool's template with each `{{slot}}` replaced. The template must use every slot, including the built-in `reference` and `input`. `input` shows how to pass long text through a here document. The reference says that an agent gets JSON and how to ask for text, then holds the global flags, then a section for each command that the tool's records put in the skill (usage line, description, the role if only one may run it, and arguments), then the exit table. A tool may replace the advice for a status.
 
-A usage line is written so that a call typed after it from left to right parses: `[OPTIONS]`, the required flags and the required choices between flags, then the positionals, with a flag that can stand in for one in its place and `--` before one that needs it. A required flag that takes as many values as follow it comes after the positionals.
+A usage line is written so that a call typed after it from left to right parses: `[OPTIONS]`, the required flags and the required choices between flags, then the positionals, with a flag that can stand in for one in its place and `--` before one that needs it. A required flag that takes as many values as follow it comes after the positionals, but ahead of the `--` where the line has one.
 
 A check compares a file byte for byte and prints the path with its state:
 
@@ -294,4 +310,10 @@ A tool prints its shell completions with `completions <shell>`, where `<shell>` 
 
 ## Schemas and docs
 
-A tool whose contracts are too large or too precise for its skill (the shape of an input file, the JSON a command prints, the rules of an authoring format) offers `schema [NAME]` and `docs [TOPIC]`. They are ordinary `local` commands that are not `hidden_from_skill`, so the generated skill reference lists them and an agent reads them instead of guessing. With a name, `schema` prints that schema and `docs` prints that topic's prose. A schema is JSON (printed pretty) or text, such as a TypeScript declaration file or a grammar. Either kind of schema, and a doc topic, is written the same in both formats, with a final newline added if it has none: `--json` does not wrap or quote a text schema, so it can be redirected into a file such as `scene.d.ts`. With no name, each prints an index: in the JSON format an array of `{name, summary}`, in the text format one line each: the name, padded with spaces to the longest name, two more spaces and the summary. A name that is not registered is a usage error, exit 2, whose message lists the valid names. They need no database or directory.
+A tool whose contracts are too large or too precise for its skill (the shape of an input file, the JSON a command prints, the rules of an authoring format) offers `schema [NAME]` and `docs [TOPIC]`. They are `local` commands that the skill lists, so an agent reads them instead of guessing. They need no database or directory.
+
+* With a name, `schema` prints that schema and `docs` prints that topic's prose.
+* A schema is JSON, printed pretty, or text, such as a TypeScript declaration file or a grammar.
+* A schema of either kind, and a topic, is written the same in both formats, with a final newline added if it has none. `--json` does not wrap or quote a text schema, so it can be redirected into a file such as `scene.d.ts`.
+* With no name, each prints an index. In the JSON format it is an array of `{name, summary}`. In the text format it is one line each: the name, padded with spaces to the longest name, two more spaces and the summary.
+* A name that is not registered is a `usage` error, exit 2, whose message lists the valid names.

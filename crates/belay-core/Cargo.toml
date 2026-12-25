@@ -24,10 +24,12 @@ tempfile.workspace = true
 # The replacements keep the tags that docs/adopting.md tells an adopter to copy at
 # the release being made, in the release commit. A dry run only shows them. The
 # paths are relative to this crate, and `min` fails the release if a pattern no
-# longer matches.
+# longer matches. The last one drops what the page says only of the time before a
+# release, between the two `unreleased` comments; after that there may be none.
 [package.metadata.release]
 pre-release-replacements = [
   { file = "../../docs/adopting.md", search = 'belay", tag = "v[0-9]+\.[0-9]+\.[0-9]+"', replace = 'belay", tag = "v{{version}}"', min = 1 },
   { file = "../../docs/adopting.md", search = 'github:jeffutter/belay/v[0-9]+\.[0-9]+\.[0-9]+', replace = 'github:jeffutter/belay/v{{version}}', min = 1 },
+  { file = "../../docs/adopting.md", search = '(?s)<!-- unreleased -->.*?<!-- end unreleased -->\n\n', replace = '', min = 0 },
 ]
 pre-release-hook = ["sh", "-c", "\"$WORKSPACE_ROOT/scripts/release-sample-lock.sh\""]
