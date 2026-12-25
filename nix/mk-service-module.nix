@@ -3,6 +3,10 @@
 # Linux. On macOS output goes to ~/Library/Logs/<logName>.log and .err.log; on
 # Linux it goes to the user journal.
 #
+# `restartSec` is systemd's delay before a restart, on Linux. Its own 100 ms lets
+# a server that fails at once, on a port that is taken, reach the start limit of
+# 5 starts in 10 s, after which systemd stops restarting it for good.
+#
 # `self` is the tool's flake, which supplies the default package. `path` takes
 # `pkgs` and returns the packages the server runs by name.
 { self
@@ -14,7 +18,7 @@
 , description
 , binary ? pname
 , logName ? optionName
-, restartSec ? null
+, restartSec ? 5
 , path ? (pkgs: [ ])
 }:
 { config, lib, pkgs, ... }:
@@ -36,7 +40,8 @@ let
     { "${envPrefix}_DB" = "${config.xdg.dataHome}/${pname}/${pname}.db"; }
     // lib.optionalAttrs (serverPath != [ ]) {
       PATH = "${lib.makeBinPath serverPath}:${standardDirs}";
-    };
+    }
+    // cfg.environment;
 
   logs = "${config.home.homeDirectory}/Library/Logs";
 in
@@ -55,6 +60,16 @@ in
       type = lib.types.port;
       default = defaultPort;
       description = "The port, passed as `${binary} ${subcommand} --port`.";
+    };
+
+    environment = lib.mkOption {
+      type = lib.types.attrsOf lib.types.str;
+      default = { };
+      example = { "${envPrefix}_LOG" = "debug"; };
+      description = ''
+        Further variables for the server, each value passed as written. One
+        named here replaces the module's own `${envPrefix}_DB` or `PATH`.
+      '';
     };
 
     extraArgs = lib.mkOption {
@@ -100,7 +115,10 @@ in
           # each word, which systemd refuses.
           ExecStart = escapeSystemdExecArgs command;
           Restart = "always";
-          Environment = lib.mapAttrsToList (name: value: "${name}=${value}")
+          # systemd splits an unquoted assignment at spaces and expands `%`
+          # specifiers. It reads `$` as written here, unlike in ExecStart.
+          Environment = lib.mapAttrsToList
+            (name: value: lib.replaceStrings [ "%" ] [ "%%" ] (builtins.toJSON "${name}=${value}"))
             (environment "/run/current-system/sw/bin:/usr/local/bin:/usr/bin:/bin");
         } // lib.optionalAttrs (restartSec != null) { RestartSec = restartSec; };
         Install.WantedBy = [ "default.target" ];

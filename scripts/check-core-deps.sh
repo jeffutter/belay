@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Fails when belay-core has a normal dependency, direct or not, on a crate that
-# only an adapter may use.
+# only an adapter may use. A feature or another platform that adds one counts.
 #
 # Usage: scripts/check-core-deps.sh [--self-test]
 #
@@ -18,7 +18,7 @@ forbidden=(clap axum rmcp tokio)
 check() {
   local tree name found=()
   tree=$(cargo tree --offline --manifest-path "$1/Cargo.toml" -p belay-core \
-    -e normal --prefix none --format '{p}') || return
+    --all-features --target all -e normal --prefix none --format '{p}') || return
   for name in "${forbidden[@]}"; do
     # A line is the package name, a space, then the version and source.
     if [[ $'\n'$tree == *$'\n'"$name "* ]]; then found+=("$name"); fi
@@ -46,8 +46,17 @@ self_test() {
   tmp=$(mktemp -d)
   trap 'rm -rf -- "$tmp"' EXIT
   # Names that Cargo.lock does not hold, so the local crate is what resolves.
-  for name in axum rmcp; do
+  # Each case is a kind of normal dependency: plain, optional, and one that only
+  # another platform has.
+  local table extra
+  for name in axum rmcp axum-optional rmcp-windows; do
+    case $name in
+    *-optional) table=dependencies extra='optional = true' ;;
+    *-windows) table="target.'cfg(windows)'.dependencies" extra= ;;
+    *) table=dependencies extra= ;;
+    esac
     case_dir=$tmp/$name-case
+    name=${name%-*}
     copy_repository "$1" "$case_dir/repo"
     if ! check "$case_dir/repo"; then
       echo "check-core-deps: self-test: the unchanged copy fails" >&2
@@ -58,14 +67,14 @@ self_test() {
     printf '[package]\nname = "%s"\nversion = "0.0.0"\nedition = "2024"\n' "$name" \
       >"$case_dir/$name/Cargo.toml"
     : >"$case_dir/$name/src/lib.rs"
-    printf '\n[dependencies.%s]\npath = "../../../%s"\n' "$name" "$name" \
+    printf '\n[%s.%s]\npath = "../../../%s"\n%s\n' "$table" "$name" "$name" "$extra" \
       >>"$case_dir/repo/crates/belay-core/Cargo.toml"
 
     status=0
     output=$(check "$case_dir/repo" 2>&1) || status=$?
     if ((status != 1)) || [[ $output != *"belay-core depends on: $name"* ]]; then
       printf '%s\n' "$output" >&2
-      echo "check-core-deps: self-test: injected $name not reported (status $status)" >&2
+      echo "check-core-deps: self-test: injected ${case_dir##*/} not reported (status $status)" >&2
       return 1
     fi
   done

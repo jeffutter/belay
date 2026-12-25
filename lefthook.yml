@@ -7,23 +7,31 @@
 # they build in the sandbox, where a dependency cannot be missing. The sample
 # checks pass `--locked`, as CI does.
 
+# The commit commands run one at a time, in the order of their priority, so
+# that clippy never reads a file while the formatter rewrites it.
 pre-commit:
-  parallel: true
   commands:
     fmt:
-      run: cargo fmt -- {staged_files}
-      glob: "crates/**/*.rs"
-      stage_fixed: true
-    fmt-sample:
-      run: >-
-        cargo fmt --manifest-path examples/sample/Cargo.toml
-        -- {staged_files}
-      glob: "examples/**/*.rs"
+      priority: 1
+      # Each file goes through standard input. rustfmt given a path, and
+      # `cargo fmt` with it, also rewrites the files the module tree reaches.
+      # A file that is already formatted is not written, so that cargo does
+      # not take it for changed.
+      run: |
+        formatted=$(mktemp) || exit
+        trap 'rm -f "$formatted"' EXIT
+        for file in {staged_files}; do
+          rustfmt --edition 2024 <"$file" >"$formatted" || exit
+          cmp -s "$formatted" "$file" || cat "$formatted" >"$file" || exit
+        done
+      glob: "{crates,examples}/**/*.rs"
       stage_fixed: true
     clippy:
+      priority: 2
       run: cargo clippy --all-targets -- -D warnings
       glob: "crates/**/*.rs"
     clippy-sample:
+      priority: 3
       run: >-
         cargo clippy --locked
         --manifest-path examples/sample/Cargo.toml

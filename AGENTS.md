@@ -8,7 +8,7 @@ Run commands from the repository root. Nix sees only files that git knows about,
 
 | What | Command |
 |---|---|
-| Every library check in Nix: build, clippy, format, documentation, tests, core dependencies, service module, `mkTool` | `nix flake check` |
+| Every library check in Nix: build, clippy, format, documentation, tests, doc tests, core dependencies, service module, `mkTool` | `nix flake check` |
 | Every sample check in Nix | `nix flake check ./examples/sample` |
 | Library tests | `nix develop -c cargo nextest run` and `nix develop -c cargo test --doc` |
 | Sample tests | `nix develop -c cargo nextest run --manifest-path examples/sample/Cargo.toml` |
@@ -18,11 +18,11 @@ Run commands from the repository root. Nix sees only files that git knows about,
 | The sample against the library in the work tree | `nix develop -c scripts/sample-current.sh` |
 | Every lint list entry makes clippy fail | `nix develop -c scripts/check-lints.sh` |
 | `belay-core` has no adapter dependency | `nix develop -c scripts/check-core-deps.sh` |
-| The checks above, as a hook before each commit and push | `lefthook install` once, then `git commit` and `git push` |
+| The cargo and script checks above, as a hook before each commit and push | `lefthook install` once, then `git commit` and `git push` |
 
 `sample-current.sh` and `check-core-deps.sh` each take `--self-test`, which shows that the check can fail.
 
-[lefthook](https://github.com/evilmartians/lefthook) runs the hooks, and `lefthook.yml` holds the commands. The development shell puts `lefthook` on the `PATH`, so run `lefthook install` once after cloning. A commit gets `cargo fmt` on the staged Rust files, staged again when they change, and `cargo clippy` for the workspace they belong to. A push gets `cargo fmt --check` for both workspaces, `cargo clippy` for both, the library's tests and doc tests, the sample's tests, the documentation, then `check-lints.sh`, `check-core-deps.sh` and `sample-current.sh`. That took 31 seconds on a warm `target` directory.
+[lefthook](https://github.com/evilmartians/lefthook) runs the hooks, and `lefthook.yml` holds the commands. The development shell puts `lefthook` on the `PATH`, so run `lefthook install` once after cloning. A commit gets `rustfmt` on the staged Rust files and no others, staged again when they change, and `cargo clippy` for the workspace they belong to. A push gets `cargo fmt --check` for both workspaces, `cargo clippy` for both, the library's tests and doc tests, the sample's tests, the documentation, then `check-lints.sh`, `check-core-deps.sh` and `sample-current.sh`. That took 31 seconds on a warm `target` directory.
 
 Two notes on the hooks. Lefthook picks its commands from the files in the pushed range, so `lefthook run pre-push --force` runs all of them now. The hooks build into the local `target` directory, so `nix flake check` stays the full gate.
 
@@ -61,4 +61,5 @@ A tool, the sample included, keeps its command logic apart from its command line
 ## Releases
 
 * `release.toml` configures `cargo release`: one version for all crates, one tag `v<version>`, releases from `main` only, nothing published to crates.io and no automatic push. `nix develop -c cargo release patch` is a dry run; it changes nothing without `--execute`.
+* `docs/adopting.md` names the latest release tag in its Cargo and flake examples. `cargo release` rewrites those tags through `pre-release-replacements` in `crates/belay-core/Cargo.toml`, on `belay-core` for the same reason as the hook below. A dry run prints the change and does not make it. An example in a new form needs its own pattern there.
 * A version bump also changes the lock files. `cargo release` updates the root `Cargo.lock` only, and while the sample uses path dependencies a bump leaves `examples/sample/Cargo.lock` behind, which fails a `--locked` build of the sample. `scripts/release-sample-lock.sh` refreshes it and stages it as a pre-release hook, declared on `belay-core` rather than in `release.toml` because a workspace-level hook runs once per crate. The hook also runs during a dry run, so it reads `DRY_RUN` and does nothing then.

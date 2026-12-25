@@ -44,7 +44,10 @@ let
     text = "#!${pkgs.runtimeShell}\n";
   };
 
-  home = tool: system: settings:
+  home = tool: system: settings: homeWith tool system settings { };
+
+  # `home` with one more module.
+  homeWith = tool: system: settings: extra:
     let
       self.packages.${system}.default = stub tool system;
       homePkgs = nixpkgs.legacyPackages.${system};
@@ -60,6 +63,7 @@ let
           home.stateVersion = "25.11";
           services.${tool.args.optionName} = settings;
         }
+        extra
       ];
     }).config;
 
@@ -77,8 +81,19 @@ let
       disabled = system: home tool system { };
       escaped = home tool "x86_64-linux" { enable = true; extraArgs = [ "100%" "$HOME" "a b" ]; };
 
+      # A space would split an unquoted assignment and `%n` would expand.
+      awkward = system: homeWith tool system
+        {
+          enable = true;
+          environment = {
+            "${envPrefix}_LOG" = "debug";
+            QUOTED = ''a "b" \c $d'';
+          };
+        }
+        { xdg.dataHome = "/srv/My Data/50%n"; };
+
       exec = system: "\"${stub tool system}/bin/${pname}\" \"${subcommand}\" \"--port\" \"${toString defaultPort}\"";
-      linuxDb = "${envPrefix}_DB=/home/tester/.local/share/${pname}/${pname}.db";
+      linuxDb = ''"${envPrefix}_DB=/home/tester/.local/share/${pname}/${pname}.db"'';
       linuxGit = nixpkgs.legacyPackages.x86_64-linux.git;
       darwinGit = nixpkgs.legacyPackages.aarch64-darwin.git;
 
@@ -132,10 +147,13 @@ let
             # The module writes the variables in name order.
             Environment = lib.sort lib.lessThan (
               lib.optional hasExtras
-                "PATH=${linuxGit}/bin:/run/current-system/sw/bin:/usr/local/bin:/usr/bin:/bin"
+                ''"PATH=${linuxGit}/bin:/run/current-system/sw/bin:/usr/local/bin:/usr/bin:/bin"''
               ++ [ linuxDb ]
             );
-          } // lib.optionalAttrs hasExtras { RestartSec = "5"; };
+            # Without a delay a quick failure reaches systemd's start limit,
+            # which ends the restarts.
+            RestartSec = if hasExtras then "5" else 5;
+          };
           Install.WantedBy = [ "default.target" ];
           launchd = false;
         };
@@ -144,6 +162,27 @@ let
       "test ${pname} linux escapes each word" = {
         expr = escaped.systemd.user.services.${optionName}.Service.ExecStart;
         expected = [ "${exec "x86_64-linux"} \"100%%\" \"$$HOME\" \"a b\"" ];
+      };
+
+      "test ${pname} linux quotes the environment" = {
+        expr = builtins.filter (line: !lib.hasPrefix ''"PATH='' line)
+          (awkward "x86_64-linux").systemd.user.services.${optionName}.Service.Environment;
+        expected = lib.sort lib.lessThan [
+          ''"QUOTED=a \"b\" \\c $d"''
+          ''"${envPrefix}_DB=/srv/My Data/50%%n/${pname}/${pname}.db"''
+          ''"${envPrefix}_LOG=debug"''
+        ];
+      };
+
+      "test ${pname} darwin environment" = {
+        expr = removeAttrs
+          (awkward "aarch64-darwin").launchd.agents.${optionName}.config.EnvironmentVariables
+          [ "PATH" ];
+        expected = {
+          "${envPrefix}_DB" = "/srv/My Data/50%n/${pname}/${pname}.db";
+          "${envPrefix}_LOG" = "debug";
+          QUOTED = ''a "b" \c $d'';
+        };
       };
 
       "test ${pname} darwin agent" = {

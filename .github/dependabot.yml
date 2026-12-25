@@ -1,0 +1,8 @@
+# The workflows pin every action by commit, which nothing else moves. Adopters
+# call these workflows, so what is pinned here runs in their jobs.
+version: 2
+updates:
+  - package-ecosystem: github-actions
+    directory: /
+    schedule:
+      interval: weekly

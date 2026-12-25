@@ -21,5 +21,13 @@ tempfile.workspace = true
 # together, so belay-core carries it and it runs once.
 #
 # The script refreshes the sample's lock file, which a version bump leaves behind.
+# The replacements keep the tags that docs/adopting.md tells an adopter to copy at
+# the release being made, in the release commit. A dry run only shows them. The
+# paths are relative to this crate, and `min` fails the release if a pattern no
+# longer matches.
 [package.metadata.release]
+pre-release-replacements = [
+  { file = "../../docs/adopting.md", search = 'belay", tag = "v[0-9]+\.[0-9]+\.[0-9]+"', replace = 'belay", tag = "v{{version}}"', min = 1 },
+  { file = "../../docs/adopting.md", search = 'github:jeffutter/belay/v[0-9]+\.[0-9]+\.[0-9]+', replace = 'github:jeffutter/belay/v{{version}}', min = 1 },
+]
 pre-release-hook = ["sh", "-c", "\"$WORKSPACE_ROOT/scripts/release-sample-lock.sh\""]

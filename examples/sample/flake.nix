@@ -74,8 +74,11 @@
           };
         };
 
-        # The unit file that Home Manager renders for the enabled service, for
-        # `systemd-analyze verify`.
+        # The unit file that Home Manager renders for the enabled service. The
+        # check only builds it: nothing runs systemd on it. To check it by hand,
+        # on Linux:
+        #   nix build ./examples/sample#checks.x86_64-linux.service-unit
+        #   systemd-analyze --user verify result/sample.service
         serviceUnit =
           let
             home = home-manager.lib.homeManagerConfiguration {

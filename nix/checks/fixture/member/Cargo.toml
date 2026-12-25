@@ -1,0 +1,7 @@
+# The library of the fixture's workspace, with a doc test.
+[package]
+name = "fixture-member"
+version = "0.0.0"
+edition = "2024"
+license = "MIT"
+publish = false

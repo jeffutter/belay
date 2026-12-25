@@ -20,7 +20,18 @@ let
   failures = lib.runTests {
     testCheckNames = {
       expr = builtins.attrNames tool.checks;
-      expected = [ "build" "clippy" "completions" "doc" "fmt" "lints" "nextest" "skill" ];
+      expected = [ "build" "clippy" "completions" "doc" "doctest" "fmt" "lints" "nextest" "skill" ];
+    };
+    # A workspace with member crates is linted and tested whole. The fixture's
+    # member has the doc test; the sample is a tool without a library.
+    testWholeWorkspace = {
+      expr = map (lib.hasInfix "--workspace") [
+        # crane writes the cargo command into the phase that runs it.
+        tool.checks.clippy.buildPhase
+        tool.checks.nextest.checkPhase
+        tool.checks.doctest.checkPhase
+      ];
+      expected = [ true true true ];
     };
     testSameList = {
       expr = lacking belay;

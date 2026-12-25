@@ -75,6 +75,10 @@
             inherit cargoArtifacts;
             nativeCheckInputs = [ pkgs.git ];
           });
+          # nextest does not run doc tests.
+          doctest = craneLib.cargoDocTest (commonArgs // {
+            inherit cargoArtifacts;
+          });
           core-deps = craneLib.mkCargoDerivation (commonArgs // {
             pnameSuffix = "-core-deps";
             cargoArtifacts = null;

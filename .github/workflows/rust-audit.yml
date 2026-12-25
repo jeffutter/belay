@@ -1,7 +1,8 @@
 name: Rust security audit
 
-# The caller grants `contents: read` and `checks: write`. Callers pin this file
-# by commit hash.
+# Fails when `cargo audit` finds a vulnerable dependency; a warning, such as an
+# unmaintained crate, is printed and passes. It files no issue and no check run.
+# The caller grants `contents: read`. Callers pin this file by commit hash.
 on:
   workflow_call:
     inputs:
@@ -15,13 +16,25 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - name: Checkout repository
-        uses: actions/checkout@v7
-      - name: Install Rust toolchain
-        uses: dtolnay/rust-toolchain@stable
-      - uses: Swatinem/rust-cache@v2
-        with:
-          workspaces: ${{ inputs.working-directory }}
-      - uses: rustsec/audit-check@v2
-        with:
-          token: ${{ github.token }}
-          working-directory: ${{ inputs.working-directory }}
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      # The project's own build, because compiling it takes over a minute. Raise
+      # the version and the checksum by hand: Dependabot does not see them.
+      - name: Install cargo-audit
+        env:
+          VERSION: v0.23.0
+          SHA256: 4f01c74ed84b2dffd0b1d37012a62cdf2a92c96e25bdf8eec7fcc0d4d3eb7811
+        run: |
+          name=cargo-audit-x86_64-unknown-linux-musl-$VERSION
+          cd "$RUNNER_TEMP"
+          curl --proto '=https' -fsSL --retry 3 -o cargo-audit.tgz \
+            "https://github.com/rustsec/rustsec/releases/download/cargo-audit/$VERSION/$name.tgz"
+          echo "$SHA256  cargo-audit.tgz" | sha256sum --check
+          tar -xzf cargo-audit.tgz --strip-components=1 "$name/cargo-audit"
+          echo "$RUNNER_TEMP" >>"$GITHUB_PATH"
+      # It runs the runner's cargo to look for yanked crates. `stable` keeps a
+      # rust-toolchain file of the caller from installing another.
+      - name: Audit
+        env:
+          RUSTUP_TOOLCHAIN: stable
+        run: cargo-audit audit
+        working-directory: ${{ inputs.working-directory }}
